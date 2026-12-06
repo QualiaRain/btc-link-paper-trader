@@ -12,7 +12,10 @@
 //   2 runDesignGrid                every setting on every valid DESIGN window (worker threads)
 //   3 scoreDesign                  eligibility, the score T and the search-adjusted p-value, per family and pooled
 //   4 nominate                     the protocol's "Nomination" section
-//   5 confirmNominees              the one look at the confirmation windows, nominees only
+//   5 confirmNominees              the one look at the confirmation windows, nominees only: the labels, the
+//     comparisonReturns,           buy-and-hold reading beside each, the comparison account's own row and the
+//     comparisonRow,               descriptive figures of Reading 9
+//     descriptiveFigures
 //   6 exactCheck                   every nominee rerun through an engine
 //   7 defaultSettingReport, costHurdle, codeState   what is reported whatever the outcome
 //   8 runStudy                     all of it, written to <out>/exploration.json and to the report (RESULTS.md)
@@ -29,18 +32,19 @@ import {Worker} from 'node:worker_threads';
 import {MINUTE, ASSETS, PROTOCOL, protocolWindows, prepareWindow, assertSeries, lowerBound} from './windows.mjs';
 import {simulate} from './fastsim.mjs';
 import {mean, sampleSd, tStat, lag1Autocorrelation, autocorrelationFactor, score, skewness, searchAdjustedP,
-  confirmationP, ols, signTestPValue} from './stats.mjs';
-import {DEFAULT_DIR, RESERVED_FROM, SOURCE, explorationMonths, loadSeries, publicManifest, manifestPath, sha256Hex,
-  storeCompleteness, receiptsSummary} from './dataset.mjs';
-import {FAMILIES, HORIZON_MINUTES, TOTAL_SETTINGS, allSettings, neighbours, DEFAULT_SETTING, COSTS} from './settings.mjs';
+  confirmationP, autocorrelationAt, buyAndHoldReading, signTestPValue} from './stats.mjs';
+import {DEFAULT_DIR, RESERVED_FROM, SOURCE, EXCHANGE_ORIGIN, explorationMonths, loadSeries, publicManifest, manifestPath,
+  sha256Hex, storeCompleteness, receiptsFromExchange, receiptsSummary} from './dataset.mjs';
+import {FAMILIES, HORIZON_MINUTES, TOTAL_SETTINGS, allSettings, familySettings, neighbours, DEFAULT_SETTING,
+  COSTS} from './settings.mjs';
 import {ENGINE_FILE} from './engine-run.mjs';
 import {runTask} from './study-worker.mjs';
-import {renderResults, pValue} from './report.mjs';
+import {renderResults, pValue, labelWithReading} from './report.mjs';
 
-export const FORMAT = 'paper-trail-exploration-v2';
+export const FORMAT = 'paper-trail-exploration-v3';   // v3: Amendment 2 (buy-and-hold reading, comparison row, Reading 9)
 export const NOMINATION_TOP = 10;       // "the ten highest-scoring distinct settings"
 export const TOP_REPORTED = 20;         // highest-scoring eligible settings listed per family
-export const EXACT_TOLERANCE = 1e-9;    // relative, on finalValue; fills must be equal
+export const EXACT_TOLERANCE = 1e-9;    // relative, on finalValue and on the comparison account's value; fills must be equal
 export const DEFAULTS = Object.freeze({data: DEFAULT_DIR, out: 'research/results', report: 'research/RESULTS.md',
   workers: 4, resamples: 10000});
 
@@ -90,8 +94,8 @@ const sharePositive = xs => {
   return n ? positive / n : NaN;
 };
 
-// The protocol's seven Readings, word for word (research/study.test.mjs compares them with PROTOCOL.md). Written
-// into every record and report.
+// The protocol's nine Readings (Amendment 2 rewrote the seventh and added the eighth and ninth), word for word
+// (research/study.test.mjs compares them with PROTOCOL.md). Written into every record and report.
 export const READINGS = Object.freeze([
   '*Warmup.* A window is run as if the app replayed `[first shared minute, last shared minute]`: each asset keeps ' +
     'rows from `max(60, 2 × lookback + 10)` minutes before the first shared minute, and the run is refused unless ' +
@@ -109,17 +113,23 @@ export const READINGS = Object.freeze([
   '*Long lookback.* "At most 60 minutes older" includes exactly 60 minutes.',
   '*Neighbours* (used in Nomination) are the up to four settings one grid step away on exactly one of the two axes ' +
     '(lookback or span, and buffer), same horizon, stop and switches. They count whether or not they are eligible.',
-  '*Low-coverage windows* are dropped for every setting before any statistic is computed.',
+  '*Invalid windows.* A window that is invalid for a setting (low coverage, which is invalid for every setting, or ' +
+    'refused for that setting) enters none of that setting\'s counts, means, standard deviations or scores, and it ' +
+    'keeps its place in the window order: the windows either side of it are not an adjacent pair for the ' +
+    'autocorrelation. For the search-adjusted p-value every one of the 50 design windows can be drawn in a resample, ' +
+    'valid or not, and a drawn window adds nothing to a setting it is invalid for. For the confirmation p-value the ' +
+    'resamples draw from the nominee\'s valid confirmation windows only.',
+  '*Comparison account.* `b` is defined on every window above the coverage floor. The buy-and-hold reading uses ' +
+    'the windows valid for the nominee; the comparison account\'s own row uses every confirmation window above the ' +
+    'floor and the same `k`.',
+  '*Descriptive figures.* The autocorrelation at lag `j` pairs valid windows exactly `j` places apart and divides ' +
+    'by the same sum of squared deviations as lag 1; it is reported as computed, not floored. The halves of the ' +
+    'confirmation set are windows 50 to 61 and 62 to 73. "The third in which `b` was lowest" is the `floor(n / 3)` ' +
+    'of the nominee\'s `n` valid confirmation windows with the smallest `b`, ties to the earlier window.',
 ]);
-// Readings this file had to make that the protocol does not state. Each is flagged as such in the record.
+// Readings this file had to make that the protocol does not state. Each is flagged as such in the record. (Until
+// Amendment 2 the first entry here said how an invalid window enters the statistics; Reading 7 now says it.)
 export const FURTHER_READINGS = Object.freeze([
-  'Reading 7 in the statistics: a low-coverage window is marked invalid for every setting before anything is ' +
-    'simulated, so it enters no setting\'s n, mean, sd or score. It remains one of the design windows that the ' +
-    'search-adjusted p-value resamples ("resample the design windows"): it can be drawn and then counts for no ' +
-    'setting. For the lag-1 autocorrelation, "adjacent valid windows" are two consecutive windows of the ' +
-    'protocol\'s list that are both valid for the setting, so the windows either side of an invalid one are not a ' +
-    'pair. The other reading, taking the window out of the list, would never draw it and would pair its two ' +
-    'neighbours.',
   'Eligible: "a fill in at least half of them" is counted as 2 x (valid design windows with at least one buy or ' +
     'sell of the paper account) >= (valid design windows).',
   'Identical design returns: two eligible settings of a family count once when their returns are equal in every ' +
@@ -136,9 +146,27 @@ export const FURTHER_READINGS = Object.freeze([
     'resampled statistic within 1e-12 of the observed score counts as at least it, both tests use the seed ' +
     '20261118, and a search-adjusted p-value of 0 means below 1 / resamples. "How many had a positive design mean" ' +
     'counts every searched setting of the family; the count among eligible settings is reported beside it.',
-  'Confirmation: k is the number of nominees over all families. A nominee\'s returns stay aligned to the ' +
-    'confirmation windows: a window that is low-coverage, or refused for that setting, is left out of n and breaks ' +
-    'adjacency. The feeBps 10 and feeBps 40 reruns use the same windows; their p-values are reported, not used.',
+  'Confirmation: k is the number of nominees over all families. The feeBps 10 and feeBps 40 reruns use the same ' +
+    'windows as the default run; their p-values are reported, not used.',
+  'The comparison account\'s return b on a window does not depend on the setting: it is bought at the window\'s ' +
+    'first shared minute and valued at its last, at default costs. It is taken once per window above the coverage ' +
+    'floor from the fast simulator\'s comparison account (the one research/fastsim.test.mjs checks against the ' +
+    'engine), on a run that the warmup rule cannot refuse, so a window refused for a nominee still has its b. The ' +
+    'study stops if any nominee\'s own run of a window gives another b.',
+  'The comparison account\'s own row: the confirmation p-value and the conditions of "confirmed at default costs" ' +
+    '(at least 20 valid windows, mean above 0, p-value below 0.05 / k) applied to b, with k the number of nominees. ' +
+    'With no nominee there is no k: the row is reported without saying whether it meets the conditions.',
+  'Buy-and-hold reading: computed by research/stats.mjs buyAndHoldReading on the nominee\'s default-cost returns ' +
+    'and b on the same confirmation windows, with k the number of nominees, the protocol\'s minimum of valid ' +
+    'confirmation windows, and the resamples and seed of the confirmation p-value. A fit that cannot be computed ' +
+    '(b without spread, or fewer than two windows) reads "no"; with fewer than three windows the intercept\'s ' +
+    'p-value is taken as 1, and a fit without residual has an intercept p-value of 1 (the convention for a sample ' +
+    'without spread).',
+  'Descriptive figures (Reading 9) are computed at default costs on the nominee\'s returns aligned to the ' +
+    'confirmation windows. An autocorrelation with no pair of valid windows that far apart is 0. A half, or the ' +
+    'lowest third, without a valid window has no mean (n/a); the lowest third of fewer than three valid windows is ' +
+    'empty. b is compared as the number the simulator returned. Scaled-down runs split their confirmation windows ' +
+    'into a first half of floor(N / 2) windows and the rest.',
   'Direction sign test: the app\'s two-sided exact sign test (report-card.js) on direction hits against misses, ' +
     'flat forecasts excluded, pooled over the nominee\'s valid confirmation windows, per asset, at default costs.',
   'Cost hurdle: at every scored minute of a valid window (design and confirmation) whose minute one horizon later ' +
@@ -148,11 +176,16 @@ export const FURTHER_READINGS = Object.freeze([
     'final value must agree within 1e-9 relative and the number of fills exactly, and a window refused for the ' +
     'setting must be refused by both. A long-lookback nominee with hold-through runs on the hold-through oracle, ' +
     'fed the history its rule reads.',
-  'The default setting and the cost hurdle read confirmation windows. They are computed after the nominees are ' +
-    'fixed and feed no selection.',
+  'The default setting, the comparison account\'s own row and the cost hurdle read confirmation windows. They are ' +
+    'computed after the nominees are fixed and feed no selection.',
+  '"Fetched from the exchange" is read as: the manifest carries the exchange\'s source label, and every receipt ' +
+    'bound to a month of the range names a request to https://api.exchange.coinbase.com for that asset\'s candles. ' +
+    'A month holding no receipt is not complete.',
 ]);
-const STATUS = 'Exploration, not evidence. Simulated cash only; no orders exist. A confirmed nominee would justify ' +
-  'writing a held-out contract for that one setting and nothing more.';
+// Amendment 2: a confirmed nominee justifies a held-out contract only when the buy-and-hold reading beside it is yes.
+const STATUS = 'Exploration, not evidence. Simulated cash only; no orders exist. A confirmed nominee whose buy-and-hold ' +
+  'reading is yes would justify writing a held-out contract for that one setting and nothing more; with the reading ' +
+  'no it justifies nothing further.';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Step 1: the market, the windows, coverage and validity.
@@ -420,16 +453,81 @@ export function confirmationLabel({r, rFee10, k, minValidWindows = PROTOCOL.minV
   return {label, conditions, threshold, minValidWindows, meanFee10, test};
 }
 
+// The comparison account's return b on each window (PROTOCOL.md, Measures: "b(w) = the comparison account's
+// return (half BTC, half LINK, bought once and held, same costs)"; Reading 8: "b is defined on every window above
+// the coverage floor"). b depends on the window and the costs only: the account is bought at the first scored
+// minute (the first shared minute) and valued at the last. It is read from the fast simulator's comparison account
+// (checked against the engine's by research/fastsim.test.mjs) on a run of COMPARISON_CARRIER, a long-lookback
+// setting: family L has no warmup refusal (Reading 1), so a window above the floor always has a run and b never
+// depends on whether some setting's warmup was refused there. confirmNominees checks that every nominee's own run
+// of a window gives the same b. Aligned to `windows`, NaN below the coverage floor.
+export const COMPARISON_CARRIER = familySettings('L')[0];
+export function comparisonReturns({market, windows, prepared, costs = COSTS.default}) {
+  return Float64Array.from(windows, (window, i) => {
+    if (!prepared[i].valid) return NaN;
+    const run = simulate(market, prepared[i], COMPARISON_CARRIER, costs);
+    if (!run.valid) throw new Error(`Window ${window.index}: no run to read the comparison account from (${run.invalidReason})`);
+    return run.buyHoldReturnPct;
+  });
+}
+
+// The comparison account's own row (PROTOCOL.md, Confirmation, "Reported alongside": "the comparison account's own
+// returns b on the confirmation windows put through the same confirmation calculation (did simply holding
+// pass?)"; Reading 8: it "uses every confirmation window above the floor and the same k"). b: comparisonReturns on
+// the confirmation windows; k: the number of nominees. The score T, both p-values and the conditions of "confirmed
+// at default costs" applied to b: at least minValidWindows valid windows, mean above 0, confirmation p-value below
+// 0.05 / k. With no nominee there is no k, and threshold, conditions and meetsConfirmedConditions are null.
+export function comparisonRow({b, windows, k, minValidWindows = PROTOCOL.minValidConfirmationWindows,
+  resamples = DEFAULTS.resamples}) {
+  if (!Number.isInteger(k) || k < 0 || k > 5) throw new Error('k is the number of nominees, 0 to 5');
+  const {score: T, ...test} = confirmationP(b, {resamples}), threshold = k ? 0.05 / k : null;
+  const conditions = k ? {enoughWindows: test.n >= minValidWindows, positiveMean: test.mean > 0, pBelowThreshold: test.p < threshold} : null;
+  return {k: k || null, minValidWindows, threshold, ...test, T, sharePositive: sharePositive(b), conditions,
+    meetsConfirmedConditions: conditions && conditions.enoughWindows && conditions.positiveMean && conditions.pBelowThreshold,
+    perWindow: windows.map((window, i) => ({index: window.index, b: b[i]}))};
+}
+
+// The descriptive figures of Reading 9 for one nominee, at default costs. r and b are aligned to the confirmation
+// windows `windows` (NaN where a window is invalid for the nominee; b is NaN only below the coverage floor).
+//   autocorrelation  r at lags 1 to 4 (research/stats.mjs autocorrelationAt: "pairs valid windows exactly j places
+//                    apart and divides by the same sum of squared deviations as lag 1; it is reported as computed,
+//                    not floored").
+//   halves           "windows 50 to 61 and 62 to 73": the first floor(N / 2) of the N confirmation windows, then
+//                    the rest; per half its first and last window, its valid windows n and the mean of r over them.
+//   lowestThird      "the floor(n / 3) of the nominee's n valid confirmation windows with the smallest b, ties to
+//                    the earlier window": those windows (in window order) and the mean of r over them.
+export function descriptiveFigures({r, b, windows}) {
+  const valid = windows.flatMap((window, i) => (r[i] === r[i] ? [i] : []));
+  if (valid.some(i => b[i] !== b[i])) throw new Error('A window valid for the nominee has no comparison return');
+  const meanOver = positions => (positions.length ? mean(positions.map(i => r[i])) : NaN);
+  const split = Math.floor(windows.length / 2);
+  const half = (from, to) => {
+    const positions = valid.filter(i => i >= from && i < to);
+    return {from: windows[from]?.index ?? null, to: windows[to - 1]?.index ?? null, n: positions.length, mean: meanOver(positions)};
+  };
+  // Ascending b; equal b keeps window order, so ties go to the earlier window.
+  const lowest = [...valid].sort((x, y) => b[x] - b[y] || x - y).slice(0, Math.floor(valid.length / 3)).sort((x, y) => x - y);
+  return {autocorrelation: [1, 2, 3, 4].map(lag => ({lag, value: autocorrelationAt(r, lag)})),
+    halves: [half(0, split), half(split, windows.length)],
+    lowestThird: {n: lowest.length, of: valid.length, windows: lowest.map(i => windows[i].index), mean: meanOver(lowest)}};
+}
+
 // Nominees only, each run once on the valid confirmation windows at each cost level: default costs with detail,
 // then feeBps 10 and feeBps 40. `windows` and `prepared` are the confirmation windows and their prepared forms,
-// index-aligned. Reported alongside the label, not pass/fail: r regressed on b, the share of windows with r > 0,
-// the worst window, skewness and lag-1 autocorrelation, average fills and fees, the direction sign test, and the
-// rerun at feeBps 40.
-export function confirmNominees({market, windows, prepared, nominees, protocol = PROTOCOL, resamples = DEFAULTS.resamples}) {
+// index-aligned; `comparison` is comparisonReturns on them (computed here when not given). Per nominee: the label;
+// the buy-and-hold reading (research/stats.mjs buyAndHoldReading: r = its default-cost returns, b = the comparison
+// account's on the same windows, k = the number of nominees, the protocol's minimum of valid windows, the same
+// resamples); and, reported alongside, not pass/fail, in the protocol's order: the intercept and slope with their
+// standard errors (buyAndHold.fit), the share of windows with r > 0, the worst window, the skewness and the
+// autocorrelation at lags 1 to 4, the halves and the lowest third (descriptive), average fills and fees, the
+// direction sign test, and the rerun at feeBps 40. The comparison account's own row is comparisonRow, once per study.
+export function confirmNominees({market, windows, prepared, nominees, protocol = PROTOCOL, resamples = DEFAULTS.resamples,
+  comparison = null}) {
   if (nominees.length > 5) throw new Error('At most five nominees');
   for (const window of windows)
     if (window.set !== 'confirmation') throw new Error(`Window ${window.index} is not a confirmation window`);
-  const k = nominees.length;
+  const k = nominees.length, b = comparison ?? comparisonReturns({market, windows, prepared});
+  if (b.length !== windows.length) throw new Error('The comparison returns are not aligned to the confirmation windows');
   return nominees.map(setting => {
     const perWindow = [], invalidForSetting = [];
     windows.forEach((window, i) => {
@@ -437,6 +535,8 @@ export function confirmNominees({market, windows, prepared, nominees, protocol =
       const run = costs => simulate(market, prepared[i], setting, costs, {detail: true});
       const at = run(COSTS.default);
       if (!at.valid) { invalidForSetting.push({index: window.index, reason: at.invalidReason}); return; }
+      if (at.buyHoldReturnPct !== b[i])
+        throw new Error(`${setting.id}, window ${window.index}: the comparison account differs between runs of the same window`);
       const fee10 = run(COSTS.fee10), fee40 = run(COSTS.fee40);
       perWindow.push({index: window.index, r: at.returnPct, b: at.buyHoldReturnPct, fills: at.fills, fees: at.fees,
         stops: at.stops, maxDrawdownPct: at.maxDrawdownPct, exposure: at.exposure, rFee10: fee10.returnPct,
@@ -446,7 +546,7 @@ export function confirmNominees({market, windows, prepared, nominees, protocol =
     });
     // Aligned to the confirmation windows: NaN where the window is invalid for every setting or for this one.
     const ran = new Map(perWindow.map(w => [w.index, w])), aligned = key => windows.map(w => ran.get(w.index)?.[key] ?? NaN);
-    const r = aligned('r'), b = aligned('b'), rFee10 = aligned('rFee10'), rFee40 = aligned('rFee40');
+    const r = aligned('r'), rFee10 = aligned('rFee10'), rFee40 = aligned('rFee40');
     // One cost level: the score T with its parts and both p-values (research/stats.mjs confirmationP), the share
     // of windows above 0 and the worst window.
     const level = (key, values, {score: T, ...test}) => {
@@ -455,12 +555,15 @@ export function confirmNominees({market, windows, prepared, nominees, protocol =
     };
     const {label, conditions, threshold, minValidWindows, meanFee10, test} = confirmationLabel({r, rFee10, k,
       minValidWindows: protocol.minValidConfirmationWindows, resamples});
+    // "More than a share of buy-and-hold: yes or no" (Confirmation, Amendment 2), on the windows valid for the
+    // nominee (Reading 8): b is NaN-free there and r is NaN elsewhere, so the fit drops the other windows.
+    const buyAndHold = buyAndHoldReading({r, b, k, minValidWindows: protocol.minValidConfirmationWindows, resamples});
     return {id: setting.id, family: setting.family, k, label, conditions, threshold, minValidWindows, meanFee10,
-      ...level('r', r, test), fee10: level('rFee10', rFee10, confirmationP(rFee10, {resamples})),
+      buyAndHold, ...level('r', r, test), fee10: level('rFee10', rFee10, confirmationP(rFee10, {resamples})),
       fee40: level('rFee40', rFee40, confirmationP(rFee40, {resamples})),
-      meanFills: mean(perWindow.map(w => w.fills)), meanFees: mean(perWindow.map(w => w.fees)), meanComparison: mean(b),
-      // r regressed on b across windows: is the return more than a diluted share of buy-and-hold?
-      regression: ols(r, b),
+      descriptive: descriptiveFigures({r, b, windows}),
+      meanFills: mean(perWindow.map(w => w.fills)), meanFees: mean(perWindow.map(w => w.fees)),
+      meanComparison: mean(perWindow.map(w => w.b)),
       direction: Object.fromEntries(ASSETS.map(asset => {
         const [hits, misses, flat] = [0, 1, 2].map(at => perWindow.reduce((sum, w) => sum + w.direction[asset][at], 0));
         return [asset, {hits, misses, flat, hitRate: hits + misses ? hits / (hits + misses) : NaN,
@@ -475,25 +578,33 @@ export function confirmNominees({market, windows, prepared, nominees, protocol =
 
 // One window of one nominee. `result` is what research/study-worker.mjs engineTask returned ({windowValid, fast,
 // engine}); `recorded` is what the study recorded for that window at default costs, {r, fills} with r NaN when
-// the run was refused, or undefined when the window is below the coverage floor. Three things must agree: the
-// engine and the fresh fast simulation (finalValue within 1e-9 relative, fills equal, the same refusal), and the
-// fresh fast simulation and the recorded value (identical). Returns {problems, compared, refused, difference}.
+// the run was refused, plus b on a confirmation window the nominee ran (the comparison return its buy-and-hold
+// reading used), or undefined when the window is below the coverage floor. Three things must agree: the engine
+// and the fresh fast simulation (finalValue and the comparison account's value buyHoldValue each within 1e-9
+// relative, fills equal, the same refusal), and the fresh fast simulation and the recorded values (identical).
+// The comparison account is compared because b decides the buy-and-hold reading printed beside every label
+// (Amendment 2); research/fastsim.test.mjs checks it on the sample and synthetic series, this on the study's own
+// windows. Returns {problems, compared, refused, difference, comparisonDifference}.
+const relativeDifference = (x, y) => Math.abs(x - y) / Math.max(Math.abs(x), Math.abs(y), Number.MIN_VALUE);
 export function compareExact(result, recorded) {
-  const outcome = {problems: [], compared: false, refused: false, difference: 0};
+  const outcome = {problems: [], compared: false, refused: false, difference: 0, comparisonDifference: 0};
   if (result.windowValid !== (recorded !== undefined))
     outcome.problems.push('window validity differs from the coverage table');
   if (outcome.problems.length || !result.windowValid) return outcome;
   const {fast, engine} = result, ran = r => (r.valid ? 'ran' : `refused (${r.invalidReason})`);
   if (fast.valid !== engine.valid || fast.invalidReason !== engine.invalidReason)
     outcome.problems.push(`the engine ${ran(engine)}, the fast simulator ${ran(fast)}`);
-  const asRecorded = fast.valid ? fast.returnPct === recorded.r && fast.fills === recorded.fills : Number.isNaN(recorded.r);
+  const asRecorded = fast.valid ? fast.returnPct === recorded.r && fast.fills === recorded.fills &&
+    (recorded.b === undefined || fast.buyHoldReturnPct === recorded.b) : Number.isNaN(recorded.r);
   if (!asRecorded) outcome.problems.push('a fresh fast simulation differs from the value the study recorded');
   if (!fast.valid || !engine.valid) { outcome.refused = !fast.valid && !engine.valid; return outcome; }
   outcome.compared = true;
-  outcome.difference = Math.abs(fast.finalValue - engine.finalValue) /
-    Math.max(Math.abs(fast.finalValue), Math.abs(engine.finalValue), Number.MIN_VALUE);
+  outcome.difference = relativeDifference(fast.finalValue, engine.finalValue);
   if (!(outcome.difference <= EXACT_TOLERANCE))
     outcome.problems.push(`finalValue ${fast.finalValue} (fast) against ${engine.finalValue} (engine)`);
+  outcome.comparisonDifference = relativeDifference(fast.buyHoldValue, engine.buyHoldValue);
+  if (!(outcome.comparisonDifference <= EXACT_TOLERANCE))
+    outcome.problems.push(`comparison account ${fast.buyHoldValue} (fast) against ${engine.buyHoldValue} (engine)`);
   if (fast.fills !== engine.fills) outcome.problems.push(`fills ${fast.fills} (fast) against ${engine.fills} (engine)`);
   return outcome;
 }
@@ -502,9 +613,9 @@ export function compareExact(result, recorded) {
 // X and L through the unmodified engine (R, X and L by feeding it the history their rule reads), hold-through
 // nominees through research/holdthrough-oracle.mjs" (PROTOCOL.md, Simulation). `windows` are all windows, design
 // and confirmation; `expected` maps `${id}|${windowIndex}` to the recorded {r, fills} of every window above the
-// coverage floor. Any disagreement throws: the study fails rather than report a nominee its engine does not
-// reproduce. Each entry names the reference it used (referenceFor) and whether that engine was fed the history the
-// rule reads (feedsHistory).
+// coverage floor, with b on the confirmation windows the nominee ran. Any disagreement throws: the study fails
+// rather than report a nominee its engine does not reproduce. Each entry names the reference it used (referenceFor)
+// and whether that engine was fed the history the rule reads (feedsHistory).
 export async function exactCheck({market, windows, nominees, expected, protocol = PROTOCOL,
   workers = DEFAULTS.workers, onDone}) {
   // The fresh fast simulation repeats the recorded one exactly: with detail on confirmation windows, without on design.
@@ -514,7 +625,7 @@ export async function exactCheck({market, windows, nominees, expected, protocol 
   const results = await runTasks(workers, context, tasks, onDone);
   const problems = [], checks = nominees.map(setting => ({id: setting.id, reference: referenceFor(setting),
     fedHistory: feedsHistory(setting), tolerance: EXACT_TOLERANCE, windowsCompared: 0, windowsRefusedByBoth: 0,
-    maxRelativeDifference: 0, fillsEqual: true}));
+    maxRelativeDifference: 0, maxComparisonDifference: 0, fillsEqual: true}));
   results.forEach((result, t) => {
     const {setting, window} = tasks[t], check = checks[nominees.indexOf(setting)];
     const outcome = compareExact(result, expected.get(`${setting.id}|${window.index}`));
@@ -522,6 +633,7 @@ export async function exactCheck({market, windows, nominees, expected, protocol 
     if (outcome.compared) check.windowsCompared++;
     if (outcome.refused) check.windowsRefusedByBoth++;
     check.maxRelativeDifference = Math.max(check.maxRelativeDifference, outcome.difference);
+    check.maxComparisonDifference = Math.max(check.maxComparisonDifference, outcome.comparisonDifference);
   });
   if (problems.length) {
     throw new Error('Exact check FAILED: the engine does not reproduce the study\'s numbers. ' +
@@ -679,11 +791,13 @@ const OPTIONS = ['data', 'out', 'report', 'workers', 'resamples', 'protocol', 's
 //   format, status, banner (the lines that must stand first in the summary and in the report; [] for a protocol run)
 //   protocol        {file, sha256, windows, costs, nominationTop, resampling: {resamples, seed}}
 //   deviations      [{option, value, default, reason, ...}]
-//   readings        {protocol: the seven Readings, notInProtocol: FURTHER_READINGS}
+//   readings        {protocol: the nine Readings, notInProtocol: FURTHER_READINGS}
 //   code            codeState(): {commit, node, trackedFilesModified, researchModulesUntracked,
 //                   allModulesCommitted, modules: [{file, sha256, state}], engine, protocol, problems}
-//   data            {source, kind, completeExchangeStore, completeness: {complete, sourceIsExchange, problems},
-//                   manifestSha256, rows, firstClose, lastClose, manifest, receipts}
+//   data            {source, kind, completeExchangeStore (complete and fromExchange), completeness: {complete,
+//                   sourceIsExchange (the label), receiptsFromExchange: {receipts, fromExchange, elsewhere},
+//                   fromExchange (the label and every receipt), problems} (null for a dry run), manifestSha256, rows,
+//                   firstClose, lastClose, manifest, receipts}
 //   previousRun     null, or the replaced files: {exploration, report: {path, sha256, bytes, modifiedAt} | null}
 //   windows         one row per window: index, set, start, end, expected, observed, missing, shared, missingShared,
 //                   sharedFraction, scoreStart, scoreEnd, valid, invalidReason
@@ -694,11 +808,21 @@ const OPTIONS = ['data', 'out', 'report', 'workers', 'resamples', 'protocol', 's
 //                   windowsResampled}}
 //   nominees        [{family, id, setting, design: {rank, n, mean, sd, t, lag1, factor, T, skewness, sharePositive,
 //                   meanFills, identical, neighbours, neighbourMedianT, searchAdjustedP, perWindow},
-//                   confirmation: {k, label, conditions, threshold, minValidWindows, meanFee10, n, mean, sd, t,
-//                   lag1, factor, T, skewness, pT, pResample, p, sharePositive, worst, fee10, fee40, meanFills,
-//                   meanFees, meanComparison, regression, direction, invalidForSetting, perWindow},
+//                   confirmation: {k, label, conditions, threshold, minValidWindows, meanFee10,
+//                   buyAndHold: research/stats.mjs buyAndHoldReading {reading 'yes' | 'no', p, pIntercept, threshold,
+//                   minValidWindows, conditions: {enoughWindows, positiveIntercept, pBelowThreshold}, fit: ols(r, b)
+//                   {n, intercept, slope, seIntercept, seSlope, tIntercept, pInterceptGreater, r2}, adjusted:
+//                   confirmationP of r - slope x b}, n, mean, sd, t, lag1, factor, T, skewness, pT, pResample, p,
+//                   sharePositive, worst, fee10, fee40 (each {n, mean, sd, t, lag1, factor, T, skewness, pT,
+//                   pResample, p, sharePositive, worst}), descriptive: {autocorrelation: [{lag, value}] for lags 1
+//                   to 4, halves: [{from, to, n, mean}], lowestThird: {n, of, windows, mean}}, meanFills, meanFees,
+//                   meanComparison, direction, invalidForSetting, perWindow},
 //                   exactCheck: {id, reference, fedHistory, tolerance, windowsCompared, windowsRefusedByBoth,
-//                   maxRelativeDifference, fillsEqual}}]
+//                   maxRelativeDifference, maxComparisonDifference, fillsEqual}}]
+//   comparison      the comparison account's own row (comparisonRow): {account, source, k (null without nominees),
+//                   minValidWindows, threshold, n, mean, sd, t, lag1, factor, T, skewness, pT, pResample, p,
+//                   sharePositive, conditions, meetsConfirmedConditions, perWindow: [{index, b}] per confirmation
+//                   window, b null below the coverage floor}
 //   families        per family: the fields of `pooled`, refusedForWarmup {window: settings}, top (the 20
 //                   highest-scoring eligible settings), nomination {nominee, considered, tenConsidered}, scores
 //                   {ids, mean, T, n, windowsWithFills} for every searched setting
@@ -739,8 +863,11 @@ export async function runStudy(options = {}) {
   const passed = name => `The caller passed ${name}.`;
 
   // 0a. The store (PROTOCOL.md, Data boundary: "The study runs only on a complete store: every month from 2020-01
-  // to 2025-09 present and complete for both assets, fetched from the exchange. Anything else is refused unless
-  // an explicit option is given, and that option is recorded as a deviation at the top of the results").
+  // to 2025-09 present and complete for both assets, fetched from the exchange. A month that holds no row for an
+  // asset is not complete. "Fetched from the exchange" is read from the store's own records (its source label and
+  // the request receipts bound to each month) ... Anything else is refused unless an explicit option is given, and
+  // that option is recorded as a deviation at the top of the results"). The label is storeCompleteness's
+  // sourceIsExchange, the receipts receiptsFromExchange's; fromExchange needs both.
   let store = null;
   if (given) {
     banner.push('DRY RUN: this run did NOT use the complete exchange store. It ran on an in-memory market supplied ' +
@@ -748,10 +875,18 @@ export async function runStudy(options = {}) {
     deviate('market', 'an in-memory market supplied by the caller', 'the candle store named by data',
       'A dry run of the pipeline: no candle store was read, so nothing here is a result of the protocol.');
   } else {
-    store = await timed('store', () => storeCompleteness(data));
+    store = await timed('store', () => {
+      const completeness = storeCompleteness(data), receipts = receiptsFromExchange(data);
+      return {...completeness, receiptsFromExchange: receipts,
+        fromExchange: completeness.sourceIsExchange && receipts.elsewhere.length === 0};
+    });
+    const elsewhere = store.receiptsFromExchange.elsewhere, example = elsewhere[0];
     const wrong = [...(store.sourceIsExchange ? [] : [`its source is "${store.source}", not the exchange ("${SOURCE}")`]),
+      ...(elsewhere.length ? [`${elsewhere.length} of its asset-months hold receipts of requests that did not go to the ` +
+        `exchange's candles at ${EXCHANGE_ORIGIN} (${elsewhere.reduce((sum, e) => sum + e.notFromExchange, 0)} receipts; ` +
+        `the first: ${example.asset} ${example.month}, ${example.example})`] : []),
       ...(store.complete ? [] : [`${store.problems.length} of the ${ASSETS.length * explorationMonths().length} ` +
-        'asset-months from 2020-01 to 2025-09 are missing, partial or do not verify'])];
+        'asset-months from 2020-01 to 2025-09 are missing, partial, empty or do not verify'])];
     if (wrong.length && !allowIncompleteStore) {
       const named = store.problems.slice(0, 8).map(p => `  ${p.asset} ${p.month}: ${p.problem}`);
       throw new Error(['The study runs only on the complete exchange store (research/PROTOCOL.md, Data boundary). ' +
@@ -764,8 +899,8 @@ export async function runStudy(options = {}) {
       `(--allow-incomplete-store): ${wrong.join('; ')}. Its numbers are not results of research/PROTOCOL.md.`);
     if (allowIncompleteStore) deviate('allowIncompleteStore', true, false, wrong.length
       ? `${passed('--allow-incomplete-store')} The protocol runs only on the complete exchange store, and this store is not it: ${wrong.join('; ')}.`
-      : `${passed('--allow-incomplete-store')} It changed nothing: the store was complete and carried the exchange's source label.`,
-      {storeSource: store.source, sourceIsExchange: store.sourceIsExchange, problems: store.problems});
+      : `${passed('--allow-incomplete-store')} It changed nothing: the store was complete, carried the exchange's source label and every receipt named the exchange.`,
+      {storeSource: store.source, sourceIsExchange: store.sourceIsExchange, receiptsElsewhere: elsewhere, problems: store.problems});
     if (data !== DEFAULTS.data) deviate('data', shownPath(data), DEFAULTS.data,
       'The candle store was read from another directory than the protocol names; the manifest hash identifies what was read.');
   }
@@ -847,9 +982,15 @@ export async function runStudy(options = {}) {
   const nomination = nominate({settings, rows: scores.rows, returns: grid.returns});
   const nominees = nomination.nominees, at = new Map(settings.map((setting, s) => [setting.id, s]));
 
-  // 5. Confirmation: nominees only, one look.
-  const confirmed = await timed('confirmation', () => confirmNominees({market, windows: confirmation,
-    prepared: confirmation.map(w => prepared[w.index]), nominees, protocol, resamples}));
+  // 5. Confirmation: nominees only, one look; the comparison account on the same windows, once, with its own row.
+  const confirmationPrepared = confirmation.map(w => prepared[w.index]);
+  const {confirmed, comparison} = await timed('confirmation', () => {
+    const b = comparisonReturns({market, windows: confirmation, prepared: confirmationPrepared});
+    return {confirmed: confirmNominees({market, windows: confirmation, prepared: confirmationPrepared, nominees, protocol,
+      resamples, comparison: b}),
+    comparison: comparisonRow({b, windows: confirmation, k: nominees.length,
+      minValidWindows: protocol.minValidConfirmationWindows, resamples})};
+  });
 
   // 6. The engine check: what the study recorded for each nominee, window by window.
   const expected = new Map();
@@ -858,7 +999,7 @@ export async function runStudy(options = {}) {
     design.forEach((window, c) => {
       if (grid.columns[c].valid) expected.set(key(window.index), {r: grid.returns[s][c], fills: grid.fills[s][c]});
     });
-    confirmed[n].perWindow.forEach(w => expected.set(key(w.index), {r: w.r, fills: w.fills}));
+    confirmed[n].perWindow.forEach(w => expected.set(key(w.index), {r: w.r, fills: w.fills, b: w.b}));
     confirmed[n].invalidForSetting.forEach(w => expected.set(key(w.index), {r: NaN, fills: 0}));
   });
   const exact = await timed('exactCheck', () => exactCheck({market, windows, nominees, expected, protocol, workers,
@@ -910,8 +1051,9 @@ export async function runStudy(options = {}) {
     code,
     data: {source: given ? 'in-memory market supplied by the caller; NOT the candle store' : store.source,
       kind: given ? 'in-memory market' : 'candle store (research/fetch-candles.mjs)',
-      completeExchangeStore: Boolean(store?.complete && store.sourceIsExchange),
-      completeness: store && {complete: store.complete, sourceIsExchange: store.sourceIsExchange, problems: store.problems},
+      completeExchangeStore: Boolean(store?.complete && store.fromExchange),
+      completeness: store && {complete: store.complete, sourceIsExchange: store.sourceIsExchange,
+        receiptsFromExchange: store.receiptsFromExchange, fromExchange: store.fromExchange, problems: store.problems},
       manifestSha256: loaded.manifestSha256, rows: perAsset(time => time.length),
       firstClose: perAsset(time => iso(time[0])), lastClose: perAsset(time => iso(time.at(-1))),
       manifest: loaded.manifest, receipts: loaded.receipts},
@@ -939,6 +1081,9 @@ export async function runStudy(options = {}) {
           perWindow: design.map((window, c) => ({index: window.index, r: grid.returns[s][c], fills: grid.fills[s][c]}))},
         confirmation: confirmed[n], exactCheck: exact[n]};
     }),
+    comparison: {account: 'half BTC, half LINK, bought at the first shared minute of each window and held, default costs',
+      source: `the fast simulator's comparison account, read on runs of ${COMPARISON_CARRIER.id} (no warmup refusal)`,
+      ...comparison},
     families,
     defaultSetting,
     costHurdle: hurdle,
@@ -966,7 +1111,7 @@ export async function runStudy(options = {}) {
 
 // The short plain summary the command prints. Its first lines are the record's banner, if it has one.
 export function summaryText(results, written = null) {
-  const {banner, code, data, windows, invalidWindows, designGrid, families, pooled, nominees, defaultSetting,
+  const {banner, code, data, windows, invalidWindows, designGrid, families, pooled, nominees, comparison, defaultSetting,
     costHurdle: hurdle, deviations, timing, protocol} = results;
   const absent = value => value === null || value === undefined;
   const number = (value, digits = 2) => (absent(value) ? 'n/a' : value.toFixed(digits));
@@ -999,9 +1144,15 @@ export function summaryText(results, written = null) {
     ...nominees.map(({id, design, confirmation: c, exactCheck: check}) =>
       `  ${id}: design mean ${signed(design.mean)} (T ${number(design.T)}, ${design.n} windows); ` +
       `confirmation mean ${signed(c.mean)} over ${c.n} windows (at least ${c.minValidWindows} needed), ` +
-      `p ${pValue(c.p)} against ${number(c.threshold, 4)}, feeBps 10 mean ${signed(c.fee10.mean)}: ${c.label.toUpperCase()}; ` +
+      `p ${pValue(c.p)} against ${number(c.threshold, 4)}, feeBps 10 mean ${signed(c.fee10.mean)}: ${labelWithReading(c)} ` +
+      `(intercept ${signed(c.buyAndHold.fit.intercept)}, slope ${number(c.buyAndHold.fit.slope, 3)}, p ${pValue(c.buyAndHold.p)}); ` +
       `engine check: ${check.windowsCompared} windows agree with the ${check.reference}` +
       `${check.fedHistory && check.reference === REFERENCES.oracle ? ', fed the history the rule reads' : ''}`),
+    // "For every nominee: its label with the buy-and-hold reading beside it, and the comparison account's own row."
+    `Comparison account's own row (did simply holding pass?): mean ${signed(comparison.mean)} over ${comparison.n} ` +
+      `confirmation windows, T ${number(comparison.T)}, p ${pValue(comparison.p)}` +
+      (comparison.k ? ` against ${number(comparison.threshold, 4)}: it would ${comparison.meetsConfirmedConditions ? '' : 'NOT '}` +
+        'meet the conditions of "confirmed at default costs"' : ' (no nominee, so no k and no verdict)'),
     '',
     `Default setting (${defaultSetting.description}): mean ${signed(defaultSetting.mean)} over ${defaultSetting.n} ` +
       `windows, share of windows above 0: ${number(defaultSetting.sharePositive)}; buy-and-hold comparison mean ` +

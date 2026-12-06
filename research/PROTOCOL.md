@@ -213,7 +213,46 @@ and 1% for the other two, means the test is as strict as it claims. A lower cell
 higher cell means it passes that many times too often.
 
 <!-- calibration:sizes:start -->
-(not yet measured: `node research/calibration.mjs --write` fills this table)
+| Simulated window returns | Search, one family (3,360 settings) | Search, all families pooled (13,200 settings) | Confirmation (24 windows) | Buy-and-hold reading (24 windows) |
+|---|--:|--:|--:|--:|
+| Level the test claims | 5% | 5% | 1% | 1% |
+| Independent, bell-shaped | 3.8 ± 0.4 | 3.5 ± 0.6 | 0.58 ± 0.05 | 0.86 ± 0.07 |
+| Independent, left-skewed (skewness -0.95) | 2.6 ± 0.4 | 2.6 ± 0.6 | 1.23 ± 0.08 | 1.51 ± 0.09 |
+| Independent, left-skewed (skewness -1.75) | 2.8 ± 0.4 | 1.8 ± 0.5 | 1.59 ± 0.09 | 1.94 ± 0.10 |
+| Independent, right-skewed (skewness +0.95) | 2.4 ± 0.3 | 1.6 ± 0.4 | 0.34 ± 0.04 | 0.40 ± 0.04 |
+| Independent, half the windows without a trade | 0.2 ± 0.1 | 0.1 ± 0.1 | 0.60 ± 0.05 | 0.69 ± 0.06 |
+| In runs (lag-1 autocorrelation 0.2), bell-shaped | 15.4 ± 0.8 | 17.5 ± 1.3 | 1.47 ± 0.08 | 1.75 ± 0.09 |
+| In runs (0.2), left-skewed (-0.95) | 15.3 ± 0.8 | 18.4 ± 1.4 | 2.15 ± 0.10 | 2.71 ± 0.11 |
+| In runs (0.2), left-skewed (-1.75) | 14.1 ± 0.8 | 13.4 ± 1.2 | 2.80 ± 0.12 | 3.29 ± 0.13 |
+| Regimes (lag-1 autocorrelation 0.2), stretches of 4 windows on average | 35.6 ± 1.1 | 54.0 ± 1.8 | 2.45 ± 0.11 | 2.73 ± 0.12 |
+| Regimes (0.2), stretches of 8 windows on average | 78.8 ± 0.9 | 95.0 ± 0.8 | 4.91 ± 0.15 | 4.75 ± 0.15 |
+| A rising market (bell-shaped, no timing value, 40% invested) | – | – | 19.45 ± 0.28 | 1.08 ± 0.07 |
+
+Each cell is the percentage of simulated studies (search columns) or nominees (the other two) that pass, ± its
+standard error. Search: 2,000 at 3,360 settings (400 resamples each) and 800 at 13,200 settings (400 resamples each)
+per row; a study passes when its search-adjusted p-value is below 0.05, every setting eligible and every setting with
+all 50 windows valid (in the study window 0 is refused for every setting of families P, H, R and X, which have at
+most 49). Families X (2,400 settings) and L (720 settings) are not measured at their own widths. The 3,360 settings
+are the first of the 13,200, and both draw the same resampled windows, as in the study. The wider column has fewer
+studies only because each costs about four times as much. The protocol's study uses 10,000 resamples. Confirmation
+and reading: 20,000 nominees per row, one setting over 24 windows each, 10,000 resamples, k = 5; the confirmation
+test passes with at least 20 valid windows, a mean above 0 and a p-value below 0.01, the reading when it says yes.
+
+Rows. Skewed returns are a shifted lognormal with mean 0 and standard deviation 1. Without a trade: exactly half of
+the windows return exactly 0 (in the search, the same windows for a cluster). In runs: a first-order autoregression
+whose returns have lag-1 autocorrelation 0.2. Regimes: a good or a bad state, kept from one window to the next with
+probability 0.75 and 0.875 (stretches of 4 and 8 windows on average), moves the mean by plus or minus 0.63 and 0.52
+standard deviations, plus normal noise: mean exactly 0, lag-1 autocorrelation 0.2 as in the runs, autocorrelation at
+lag 2 of 0.10 and 0.15 against 0.04 in the runs. The buy-and-hold reading tests r = 0.4 b + e, with e the row's
+returns rescaled to a standard deviation of 3% and b the comparison account, drawn independently for every window
+(and of e) from a normal distribution with mean 6% and standard deviation 15%. In the last row the confirmation test
+is applied to that r as it is; a dash: does not apply (the protocol defines that row for the two 24-window tests
+only). That row's reading cell simulates the same r as the first row's (bell-shaped e, the same b) on other simulated
+nominees: the two cells are two samples of one rate, and differ only by sampling error.
+
+The lag-1 autocorrelation of the 24 windows the confirmation test saw averaged -0.041 for independent bell-shaped
+returns, 0.126, 0.125 and 0.126 in the runs rows and 0.122 and 0.096 in the regimes rows. Written by
+`node research/calibration.mjs --write` from `research/calibration.json`, which holds every count.
 <!-- calibration:sizes:end -->
 
 The search columns simulate the grid as clusters of 25 near-identical settings over 50 windows; how alike the real
@@ -255,7 +294,18 @@ Limits that no test on these windows can remove:
 returns; every other setting has none.
 
 <!-- calibration:power:start -->
-(not yet measured: `node research/calibration.mjs --write` fills this table)
+| True mean of one setting (standard deviations per window) | Search, one family (3,360 settings): p < 0.05 | … and that setting scored best | Search, all families pooled (13,200 settings): p < 0.05 | … and that setting scored best | Confirmation (24 windows): passes at 0.01 |
+|---|--:|--:|--:|--:|--:|
+| 0.25 | 3.6 ± 0.8 | 1.4 ± 0.5 | 4.0 ± 1.4 | 1.0 ± 0.7 | 9.0 ± 0.4 |
+| 0.5 | 25.0 ± 1.9 | 23.0 ± 1.9 | 15.5 ± 2.6 | 12.5 ± 2.3 | 39.7 ± 0.7 |
+| 0.75 | 80.4 ± 1.8 | 80.0 ± 1.8 | 63.0 ± 3.4 | 61.5 ± 3.4 | 80.3 ± 0.6 |
+| 1 | 99.0 ± 0.4 | 99.0 ± 0.4 | 99.5 ± 0.5 | 99.5 ± 0.5 | 96.9 ± 0.2 |
+
+Each cell is a percentage ± its standard error. Independent bell-shaped returns: the first row's own simulated
+studies and nominees, with the mean added to every window of one setting (in the search, the eighth setting of the
+first cluster). Search: 500 at 3,360 settings (400 resamples each) and 200 at 13,200 settings (400 resamples each)
+per mean; "scored best" also needs that setting to hold the highest score, so that the search would point at it.
+Confirmation: 5,000 nominees per mean, passing as in the table above.
 <!-- calibration:power:end -->
 
 A mean of 0.75 standard deviations per 28-day window is, over 13 windows a year, a yearly return of about 2.7

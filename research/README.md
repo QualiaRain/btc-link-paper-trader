@@ -1,9 +1,5 @@
 # Research: can any setting of this rule make money after costs?
 
-> **Work in progress at this commit.** The protocol's second amendment is written. The code and the protocol's
-> two measured tables are still being brought to it, so some research tests fail here, and three things described
-> below are not in place yet: the buy-and-hold reading, `calibration.json` and `npm run test:research`.
-
 **Status: built, and checked on synthetic data only. The study has not been run. No result exists.**
 The environment it was built in cannot reach the exchange, so no exploration candle has been fetched. Nothing in
 this directory says that any rule makes or loses money on 2020 to 2025 prices.

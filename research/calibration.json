@@ -1,0 +1,641 @@
+{
+  "about": "How often each test of research/PROTOCOL.md passes on simulated returns (sizes: every true mean 0; power: one setting with a true mean). Written by node research/calibration.mjs --write; its header describes every simulated dataset. Shares are count / total, se the binomial standard error.",
+  "options": {
+    "nominees": 20000,
+    "powerNominees": 5000,
+    "search": [
+      {
+        "name": "one family",
+        "settings": 3360,
+        "studies": 2000,
+        "resamples": 400,
+        "powerStudies": 500
+      },
+      {
+        "name": "all families pooled",
+        "settings": 13200,
+        "studies": 800,
+        "resamples": 400,
+        "powerStudies": 200
+      }
+    ],
+    "confirmationResamples": 10000,
+    "readingResamples": 10000
+  },
+  "seeds": {
+    "data": 20261118,
+    "dataGenerator": "xoshiro128**, one per dataset, started from datasetState(purpose, row id, index) in research/calibration.mjs",
+    "resampling": 20261118,
+    "resamplingNote": "research/stats.mjs mulberry32 from this seed, the same for every study and nominee, as in the study"
+  },
+  "design": {
+    "search": {
+      "windows": 50,
+      "clusterSize": 25,
+      "correlationWithinCluster": 0.95,
+      "level": 0.05,
+      "eligible": "every setting",
+      "passes": "searchAdjustedP p < 0.05",
+      "widths": "the first settings of a wider study are the narrower study; every width draws the same resampled windows"
+    },
+    "confirmation": {
+      "windows": 24,
+      "k": 5,
+      "level": 0.01,
+      "minValidWindows": 20,
+      "passes": "at least 20 valid windows, mean > 0 and confirmationP p < 0.05 / k"
+    },
+    "reading": {
+      "windows": 24,
+      "k": 5,
+      "level": 0.01,
+      "minValidWindows": 20,
+      "passes": "buyAndHoldReading says yes",
+      "series": "r = 0.4 b + (3 / sd) e in percent per window, sd the row's true standard deviation",
+      "comparison": {
+        "mean": 6,
+        "sd": 15,
+        "distribution": "normal, drawn independently for every window and independently of the rule's returns e (no runs, no regimes)"
+      }
+    },
+    "lag1": "meanLag1OfTested: the average over a row's nominees of the lag-1 autocorrelation (as the score computes it, before the floor at 0) of the 24-window series the confirmation column tested",
+    "power": {
+      "row": "bell",
+      "strongSetting": 7,
+      "means": [
+        0.25,
+        0.5,
+        0.75,
+        1
+      ],
+      "unit": "standard deviations of the setting's own window returns",
+      "data": "the bell row's own studies and nominees with the mean added to every window of that setting",
+      "found": "p < 0.05 and that setting holds the best score"
+    }
+  },
+  "sizes": [
+    {
+      "id": "bell",
+      "label": "Independent, bell-shaped",
+      "description": "independent; bell-shaped",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 76,
+          "total": 2000,
+          "share": 0.038,
+          "se": 0.004275277768753745
+        },
+        {
+          "settings": 13200,
+          "count": 28,
+          "total": 800,
+          "share": 0.035,
+          "se": 0.006497595709183513
+        }
+      ],
+      "confirmation": {
+        "count": 117,
+        "total": 20000,
+        "share": 0.00585,
+        "se": 0.0005392484353245728
+      },
+      "reading": {
+        "count": 172,
+        "total": 20000,
+        "share": 0.0086,
+        "se": 0.0006529180653037562
+      },
+      "meanLag1OfTested": -0.04104441161143353
+    },
+    {
+      "id": "left-0.95",
+      "label": "Independent, left-skewed (skewness -0.95)",
+      "description": "independent; shifted lognormal, sigma 0.3, skewness -0.9495",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 52,
+          "total": 2000,
+          "share": 0.026,
+          "se": 0.003558370413546066
+        },
+        {
+          "settings": 13200,
+          "count": 21,
+          "total": 800,
+          "share": 0.02625,
+          "se": 0.005652536764586321
+        }
+      ],
+      "confirmation": {
+        "count": 245,
+        "total": 20000,
+        "share": 0.01225,
+        "se": 0.0007778154504765253
+      },
+      "reading": {
+        "count": 302,
+        "total": 20000,
+        "share": 0.0151,
+        "se": 0.0008623221555776008
+      },
+      "meanLag1OfTested": -0.04042281392020027
+    },
+    {
+      "id": "left-1.75",
+      "label": "Independent, left-skewed (skewness -1.75)",
+      "description": "independent; shifted lognormal, sigma 0.5, skewness -1.7502",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 55,
+          "total": 2000,
+          "share": 0.0275,
+          "se": 0.0036567574434189644
+        },
+        {
+          "settings": 13200,
+          "count": 14,
+          "total": 800,
+          "share": 0.0175,
+          "se": 0.0046359667276631746
+        }
+      ],
+      "confirmation": {
+        "count": 319,
+        "total": 20000,
+        "share": 0.01595,
+        "se": 0.0008858780248995907
+      },
+      "reading": {
+        "count": 389,
+        "total": 20000,
+        "share": 0.01945,
+        "se": 0.0009765167049262393
+      },
+      "meanLag1OfTested": -0.04306820997644959
+    },
+    {
+      "id": "right+0.95",
+      "label": "Independent, right-skewed (skewness +0.95)",
+      "description": "independent; shifted lognormal, sigma 0.3, skewness 0.9495",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 47,
+          "total": 2000,
+          "share": 0.0235,
+          "se": 0.0033873108803297047
+        },
+        {
+          "settings": 13200,
+          "count": 13,
+          "total": 800,
+          "share": 0.01625,
+          "se": 0.004470170228861536
+        }
+      ],
+      "confirmation": {
+        "count": 68,
+        "total": 20000,
+        "share": 0.0034,
+        "se": 0.00041160903780164984
+      },
+      "reading": {
+        "count": 81,
+        "total": 20000,
+        "share": 0.00405,
+        "se": 0.000449087825486285
+      },
+      "meanLag1OfTested": -0.040584454179824536
+    },
+    {
+      "id": "idle",
+      "label": "Independent, half the windows without a trade",
+      "description": "independent; bell-shaped; exactly half of the windows return exactly 0",
+      "sd": 0.7071067811865476,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 4,
+          "total": 2000,
+          "share": 0.002,
+          "se": 0.0009989994994993741
+        },
+        {
+          "settings": 13200,
+          "count": 1,
+          "total": 800,
+          "share": 0.00125,
+          "se": 0.0012492185057066678
+        }
+      ],
+      "confirmation": {
+        "count": 119,
+        "total": 20000,
+        "share": 0.00595,
+        "se": 0.0005438105138740884
+      },
+      "reading": {
+        "count": 139,
+        "total": 20000,
+        "share": 0.00695,
+        "se": 0.0005874392521784699
+      },
+      "meanLag1OfTested": -0.04326715912111261
+    },
+    {
+      "id": "runs",
+      "label": "In runs (lag-1 autocorrelation 0.2), bell-shaped",
+      "description": "in runs; bell-shaped; driver autoregression coefficient 0.2000, lag-1 autocorrelation of the returns 0.2",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 309,
+          "total": 2000,
+          "share": 0.1545,
+          "se": 0.008081761874739938
+        },
+        {
+          "settings": 13200,
+          "count": 140,
+          "total": 800,
+          "share": 0.175,
+          "se": 0.013433865787627923
+        }
+      ],
+      "confirmation": {
+        "count": 293,
+        "total": 20000,
+        "share": 0.01465,
+        "se": 0.0008495698176135967
+      },
+      "reading": {
+        "count": 349,
+        "total": 20000,
+        "share": 0.01745,
+        "se": 0.0009258913948190685
+      },
+      "meanLag1OfTested": 0.12607036281299408
+    },
+    {
+      "id": "runs-left-0.95",
+      "label": "In runs (0.2), left-skewed (-0.95)",
+      "description": "in runs; shifted lognormal, sigma 0.3, skewness -0.9495; driver autoregression coefficient 0.2073, lag-1 autocorrelation of the returns 0.2",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 306,
+          "total": 2000,
+          "share": 0.153,
+          "se": 0.008049565205649308
+        },
+        {
+          "settings": 13200,
+          "count": 147,
+          "total": 800,
+          "share": 0.18375,
+          "se": 0.013692422060212721
+        }
+      ],
+      "confirmation": {
+        "count": 430,
+        "total": 20000,
+        "share": 0.0215,
+        "se": 0.0010256156687570642
+      },
+      "reading": {
+        "count": 542,
+        "total": 20000,
+        "share": 0.0271,
+        "se": 0.0011481635336484085
+      },
+      "meanLag1OfTested": 0.12451288285950672
+    },
+    {
+      "id": "runs-left-1.75",
+      "label": "In runs (0.2), left-skewed (-1.75)",
+      "description": "in runs; shifted lognormal, sigma 0.5, skewness -1.7502; driver autoregression coefficient 0.2210, lag-1 autocorrelation of the returns 0.2",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 283,
+          "total": 2000,
+          "share": 0.1415,
+          "se": 0.007793514932301086
+        },
+        {
+          "settings": 13200,
+          "count": 107,
+          "total": 800,
+          "share": 0.13375,
+          "se": 0.012034374594261224
+        }
+      ],
+      "confirmation": {
+        "count": 560,
+        "total": 20000,
+        "share": 0.028,
+        "se": 0.0011665333257134148
+      },
+      "reading": {
+        "count": 659,
+        "total": 20000,
+        "share": 0.03295,
+        "se": 0.0012622261584201145
+      },
+      "meanLag1OfTested": 0.12638108832286435
+    },
+    {
+      "id": "regimes-4",
+      "label": "Regimes (lag-1 autocorrelation 0.2), stretches of 4 windows on average",
+      "description": "regimes; bell-shaped; state kept with probability 0.75 (stretches of 4 windows on average), return 0.6325 x state + 0.7746 x normal noise, lag-1 autocorrelation 0.2, noise correlation within a search cluster 0.9167",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 712,
+          "total": 2000,
+          "share": 0.356,
+          "se": 0.010706633457814833
+        },
+        {
+          "settings": 13200,
+          "count": 432,
+          "total": 800,
+          "share": 0.54,
+          "se": 0.017621010186706098
+        }
+      ],
+      "confirmation": {
+        "count": 490,
+        "total": 20000,
+        "share": 0.0245,
+        "se": 0.001093154838071899
+      },
+      "reading": {
+        "count": 546,
+        "total": 20000,
+        "share": 0.0273,
+        "se": 0.00115227405594329
+      },
+      "meanLag1OfTested": 0.12216532363436436,
+      "regime": {
+        "stretch": 4,
+        "stay": 0.75,
+        "persistence": 0.5,
+        "swing": 0.6324555320336759,
+        "noise": 0.7745966692414834,
+        "sharedNoise": 0.9166666666666666
+      }
+    },
+    {
+      "id": "regimes-8",
+      "label": "Regimes (0.2), stretches of 8 windows on average",
+      "description": "regimes; bell-shaped; state kept with probability 0.875 (stretches of 8 windows on average), return 0.5164 x state + 0.8563 x normal noise, lag-1 autocorrelation 0.2, noise correlation within a search cluster 0.9318",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "count": 1576,
+          "total": 2000,
+          "share": 0.788,
+          "se": 0.009139365404665686
+        },
+        {
+          "settings": 13200,
+          "count": 760,
+          "total": 800,
+          "share": 0.95,
+          "se": 0.007705517503711224
+        }
+      ],
+      "confirmation": {
+        "count": 982,
+        "total": 20000,
+        "share": 0.0491,
+        "se": 0.0015278938117552542
+      },
+      "reading": {
+        "count": 951,
+        "total": 20000,
+        "share": 0.04755,
+        "se": 0.0015048089164408883
+      },
+      "meanLag1OfTested": 0.09590752918786206,
+      "regime": {
+        "stretch": 8,
+        "stay": 0.875,
+        "persistence": 0.75,
+        "swing": 0.5163977794943222,
+        "noise": 0.8563488385776753,
+        "sharedNoise": 0.9318181818181818
+      }
+    },
+    {
+      "id": "rising",
+      "label": "A rising market (bell-shaped, no timing value, 40% invested)",
+      "description": "Bell-shaped independent returns e of a rule with no timing value; the confirmation column tests r = 0.4 b + 3 e as it is, the reading column the same r against b.",
+      "sd": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "applies": false,
+          "why": "The protocol defines this row for the two 24-window columns only (\"the same simulated rule\", one nominee held 40% in a rising market); the search columns have no comparison account and were not simulated for it."
+        },
+        {
+          "settings": 13200,
+          "applies": false,
+          "why": "The protocol defines this row for the two 24-window columns only (\"the same simulated rule\", one nominee held 40% in a rising market); the search columns have no comparison account and were not simulated for it."
+        }
+      ],
+      "confirmation": {
+        "count": 3890,
+        "total": 20000,
+        "share": 0.1945,
+        "se": 0.002798836811963141
+      },
+      "reading": {
+        "count": 216,
+        "total": 20000,
+        "share": 0.0108,
+        "se": 0.0007308679771340375
+      },
+      "meanLag1OfTested": -0.04133689597505125
+    }
+  ],
+  "power": [
+    {
+      "mean": 0.25,
+      "search": [
+        {
+          "settings": 3360,
+          "detected": {
+            "count": 18,
+            "total": 500,
+            "share": 0.036,
+            "se": 0.008331146379700696
+          },
+          "found": {
+            "count": 7,
+            "total": 500,
+            "share": 0.014,
+            "se": 0.00525433154644813
+          }
+        },
+        {
+          "settings": 13200,
+          "detected": {
+            "count": 8,
+            "total": 200,
+            "share": 0.04,
+            "se": 0.013856406460551017
+          },
+          "found": {
+            "count": 2,
+            "total": 200,
+            "share": 0.01,
+            "se": 0.007035623639735145
+          }
+        }
+      ],
+      "confirmation": {
+        "count": 452,
+        "total": 5000,
+        "share": 0.0904,
+        "se": 0.0040553135513792275
+      }
+    },
+    {
+      "mean": 0.5,
+      "search": [
+        {
+          "settings": 3360,
+          "detected": {
+            "count": 125,
+            "total": 500,
+            "share": 0.25,
+            "se": 0.019364916731037084
+          },
+          "found": {
+            "count": 115,
+            "total": 500,
+            "share": 0.23,
+            "se": 0.01882020191177555
+          }
+        },
+        {
+          "settings": 13200,
+          "detected": {
+            "count": 31,
+            "total": 200,
+            "share": 0.155,
+            "se": 0.02559052559053839
+          },
+          "found": {
+            "count": 25,
+            "total": 200,
+            "share": 0.125,
+            "se": 0.023385358667337135
+          }
+        }
+      ],
+      "confirmation": {
+        "count": 1987,
+        "total": 5000,
+        "share": 0.3974,
+        "se": 0.0069205959280975215
+      }
+    },
+    {
+      "mean": 0.75,
+      "search": [
+        {
+          "settings": 3360,
+          "detected": {
+            "count": 402,
+            "total": 500,
+            "share": 0.804,
+            "se": 0.01775297158224504
+          },
+          "found": {
+            "count": 400,
+            "total": 500,
+            "share": 0.8,
+            "se": 0.017888543819998316
+          }
+        },
+        {
+          "settings": 13200,
+          "detected": {
+            "count": 126,
+            "total": 200,
+            "share": 0.63,
+            "se": 0.034139420030223126
+          },
+          "found": {
+            "count": 123,
+            "total": 200,
+            "share": 0.615,
+            "se": 0.034407484650872115
+          }
+        }
+      ],
+      "confirmation": {
+        "count": 4016,
+        "total": 5000,
+        "share": 0.8032,
+        "se": 0.005622628566782621
+      }
+    },
+    {
+      "mean": 1,
+      "search": [
+        {
+          "settings": 3360,
+          "detected": {
+            "count": 495,
+            "total": 500,
+            "share": 0.99,
+            "se": 0.0044497190922574
+          },
+          "found": {
+            "count": 495,
+            "total": 500,
+            "share": 0.99,
+            "se": 0.0044497190922574
+          }
+        },
+        {
+          "settings": 13200,
+          "detected": {
+            "count": 199,
+            "total": 200,
+            "share": 0.995,
+            "se": 0.004987484335815003
+          },
+          "found": {
+            "count": 199,
+            "total": 200,
+            "share": 0.995,
+            "se": 0.004987484335815003
+          }
+        }
+      ],
+      "confirmation": {
+        "count": 4847,
+        "total": 5000,
+        "share": 0.9694,
+        "se": 0.002435719195638116
+      }
+    }
+  ]
+}

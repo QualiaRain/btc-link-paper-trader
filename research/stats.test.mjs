@@ -7,7 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mean, sampleSd, tStat, lag1Autocorrelation, autocorrelationFactor, score, skewness, studentTCdf,
-  tTestGreaterP, ols, mulberry32, searchAdjustedP, confirmationP, signTestPValue} from './stats.mjs';
+  tTestGreaterP, ols, mulberry32, searchAdjustedP, confirmationP, signTestPValue, autocorrelationAt,
+  buyAndHoldReading} from './stats.mjs';
 import * as statistics from './stats.mjs';
 import {SEED, SEARCH, CONFIRMATION, ROWS, STRONG_SETTING, LIMITS, gaussian, shapeOf, skewnessOf, driverCoefficient,
   simulatedReturns, simulatedStudy, streamSeed, makeStudy, makeNominee, retiredRealityCheck, retiredConfirmationP,
@@ -26,8 +27,9 @@ function integrate(f, from, to, steps = 20000) {
 }
 
 test('the module exports the amended statistics and no longer the retired reality check', () => {
-  assert.deepEqual(Object.keys(statistics).sort(), ['autocorrelationFactor', 'confirmationP', 'lag1Autocorrelation', 'mean',
-    'mulberry32', 'ols', 'sampleSd', 'score', 'searchAdjustedP', 'signTestPValue', 'skewness', 'studentTCdf', 'tStat', 'tTestGreaterP']);
+  assert.deepEqual(Object.keys(statistics).sort(), ['autocorrelationAt', 'autocorrelationFactor', 'buyAndHoldReading',
+    'confirmationP', 'lag1Autocorrelation', 'mean', 'mulberry32', 'ols', 'sampleSd', 'score', 'searchAdjustedP',
+    'signTestPValue', 'skewness', 'studentTCdf', 'tStat', 'tTestGreaterP']);
 });
 
 test('mean, sampleSd and tStat match hand values and the stated conventions', () => {
@@ -1051,4 +1053,184 @@ test('searchAdjustedP handles the full search width fast enough', () => {
   assert.ok(result.observedMax > 2.5 && result.observedMax < 7 && result.p > 0 && result.p <= 1, JSON.stringify(result));
   assert.equal(result.observedMax, score(returns[result.argmax]));
   assert.ok(elapsed < 6000, `${elapsed.toFixed(0)} ms for 1,000 resamples`);
+});
+
+// Reading 9, written out: deviations about the mean of the valid entries; products over pairs of valid windows
+// exactly `lag` places apart in window order; divided by the squared deviations of every valid window.
+function autocorrelationByHand(xs, lag) {
+  const valid = Array.from(xs).filter(isValid), n = valid.length;
+  if (n < 2) return 0;
+  const m = valid.reduce((sum, x) => sum + x, 0) / n;
+  const squares = valid.reduce((sum, x) => sum + (x - m) ** 2, 0);
+  if (squares === 0) return 0;
+  let products = 0;
+  for (let w = lag; w < xs.length; w++)
+    if (isValid(xs[w]) && isValid(xs[w - lag])) products += (xs[w - lag] - m) * (xs[w] - m);
+  return products / squares;
+}
+
+test('autocorrelationAt: hand values at lags 1 to 4, invalid windows keep their place, no floor', () => {
+  // 1, 2, 3, 4: mean 2.5, deviations -1.5, -0.5, 0.5, 1.5, squares 5.
+  //   lag 1: (0.75 - 0.25 + 0.75) / 5 = 0.25; lag 2: (-0.75 - 0.75) / 5 = -0.3; lag 3: -2.25 / 5 = -0.45; lag 4: no pair, 0.
+  const plain = [1, 2, 3, 4];
+  for (const [lag, value] of [[1, 0.25], [2, -0.3], [3, -0.45], [4, 0]]) near(autocorrelationAt(plain, lag), value, 1e-15, `lag ${lag}`);
+  // The same values with an invalid window in third place. The window keeps its place, so the pairs change:
+  //   lag 1: windows (0, 1) and (3, 4): 1.5 / 5 = 0.3; lag 2: (1, 3): -0.25 / 5 = -0.05;
+  //   lag 3: (0, 3) and (1, 4): -1.5 / 5 = -0.3; lag 4: (0, 4): -2.25 / 5 = -0.45.
+  const gap = [1, 2, NaN, 3, 4];
+  for (const [lag, value] of [[1, 0.3], [2, -0.05], [3, -0.3], [4, -0.45]]) near(autocorrelationAt(gap, lag), value, 1e-15, `gap lag ${lag}`);
+  // Negative values are reported as computed, not floored at 0 (the floor belongs to the T-score factor only).
+  assert.ok(autocorrelationAt(plain, 3) < 0);
+  // A slow transcription on random series with invalid windows, and lag 1 agrees with lag1Autocorrelation.
+  const normal = gaussian(mulberry32(91));
+  for (let trial = 0; trial < 40; trial++) {
+    const xs = Float64Array.from({length: 5 + trial}, (_, w) => (w * 7 + trial) % 5 === 0 ? NaN : normal() + 0.3 * Math.sin(w));
+    for (const lag of [1, 2, 3, 4]) near(autocorrelationAt(xs, lag), autocorrelationByHand(xs, lag), 1e-12, `trial ${trial} lag ${lag}`);
+    near(autocorrelationAt(xs, 1), lag1Autocorrelation(xs), 1e-12, `trial ${trial} lag 1`);
+  }
+  // sd 0 (which includes fewer than two valid windows) gives 0 at every lag; so does a lag with no pair.
+  for (const xs of [[], [5], [NaN, NaN], [3, 3, 3, 3], [0.3, 0.1 + 0.2, NaN, 0.3], [1, NaN, NaN, 2]])
+    for (const lag of [1, 2]) assert.equal(autocorrelationAt(xs, lag), 0, `${JSON.stringify(xs)} lag ${lag}`);
+  assert.equal(autocorrelationAt([1, 2, 3], 3), 0); assert.equal(autocorrelationAt([1, 2, 3], 9), 0);
+  // The lag must be a positive integer; a malformed series is refused as for every other statistic.
+  for (const lag of [0, -1, 1.5, NaN, '1', undefined]) assert.throws(() => autocorrelationAt(plain, lag), RangeError, String(lag));
+  for (const bad of [[1, Infinity, 3], [1, null, 3], [1, '2', 3], 5, null, {length: 2}]) assert.throws(() => autocorrelationAt(bad, 1), TypeError);
+});
+
+// The worked example for the buy-and-hold reading. b runs -2, -1, 0, 1, 2 four times; e runs 1, -1, 0, -1, 1 four
+// times, so e sums to 0 and e . b = -2 + 1 + 0 - 1 + 2 = 0: e is orthogonal to the constant and to b, and least
+// squares on r = 1 + 0.5 b + e returns intercept 1 and slope 0.5 exactly, with residuals e.
+const handB = Array.from({length: 20}, (_, w) => [-2, -1, 0, 1, 2][w % 5]);
+const handE = Array.from({length: 20}, (_, w) => [1, -1, 0, -1, 1][w % 5]);
+const handR = (intercept, slope = 0.5, noise = 1) => handB.map((b, w) => intercept + slope * b + noise * handE[w]);
+
+test('buyAndHoldReading: the worked example by hand, and the bar 0.05 / k', () => {
+  const resamples = 2000, seed = 20261118, r = handR(1), b = handB;
+  const reading = buyAndHoldReading({r, b, k: 1, resamples, seed});
+  assert.equal(reading.fit.n, 20); near(reading.fit.intercept, 1, 1e-15); near(reading.fit.slope, 0.5, 1e-15);
+  // Residual sum of squares 4 per block of five, 16 in all, over n - 2 = 18 degrees of freedom; mean b is 0, so
+  // se(intercept) = sqrt((16 / 18) / 20) and t = 1 / se, with the upper tail from the exact series for df 18.
+  const se = Math.sqrt(16 / 18 / 20);
+  near(reading.fit.seIntercept, se, 1e-15);
+  near(reading.pIntercept, 1 - seriesCdf(1 / se, 18), 1e-13);
+  // r - 0.5 b = 1 + e: values 2, 0, 1, 0, 2 four times. Mean 1, squared deviations 16 over 19, so T = sqrt(20 * 19
+  // / 16); lag-1 autocorrelation is negative, so the factor is 1 and the score is T.
+  const adjustedByHand = handE.map(x => 1 + x);
+  near(reading.adjusted.mean, 1, 1e-15); near(reading.adjusted.score, Math.sqrt(20 * 19 / 16), 1e-12);
+  near(reading.adjusted.pT, 1 - seriesCdf(Math.sqrt(20 * 19 / 16), 19), 1e-13);
+  assert.equal(reading.adjusted.pResample, slowConfirmationResampleP(adjustedByHand, resamples, seed));
+  const p = Math.max(1 - seriesCdf(1 / se, 18), 1 - seriesCdf(Math.sqrt(20 * 19 / 16), 19),
+    slowConfirmationResampleP(adjustedByHand, resamples, seed));
+  near(reading.p, p, 1e-13);
+  assert.equal(reading.p, Math.max(reading.pIntercept, reading.adjusted.p));
+  assert.deepEqual({reading: reading.reading, threshold: reading.threshold, minValidWindows: reading.minValidWindows,
+    conditions: reading.conditions}, {reading: 'yes', threshold: 0.05, minValidWindows: 20,
+    conditions: {enoughWindows: true, positiveIntercept: true, pBelowThreshold: true}});
+  // The fit is ols itself, and the reading is "yes" exactly when p < 0.05 / k (p is 1 in 2,000 here: 0.0005).
+  assert.deepEqual(reading.fit, ols(r, b));
+  const answers = {};
+  for (const k of [1, 5, 99, 100, 1000]) {
+    const atK = buyAndHoldReading({r, b, k, resamples, seed});
+    assert.equal(atK.threshold, 0.05 / k); assert.equal(atK.p, reading.p);
+    answers[k] = atK.reading;
+    assert.equal(atK.reading, p < 0.05 / k ? 'yes' : 'no', `k ${k}`);
+  }
+  assert.deepEqual(answers, {1: 'yes', 5: 'yes', 99: 'yes', 100: 'no', 1000: 'no'});
+  // The same seed gives the same answer; k must be a positive integer; r and b must line up.
+  assert.deepEqual(buyAndHoldReading({r, b, k: 1, resamples, seed}), reading);
+  for (const k of [0, -1, 1.5, NaN, undefined, '1']) assert.throws(() => buyAndHoldReading({r, b, k, resamples}), RangeError, String(k));
+  assert.throws(() => buyAndHoldReading({r, b: b.slice(1), k: 1, resamples}), RangeError);
+  assert.throws(() => buyAndHoldReading({r: [...r.slice(1), Infinity], b, k: 1, resamples}), TypeError);
+});
+
+test('buyAndHoldReading edge cases: invalid windows, fewer than 20, constant b, n < 3, sd 0, intercept <= 0', () => {
+  const resamples = 1000, seed = 7, base = {resamples, seed};
+  // Invalid windows keep their place. Windows 2 (r invalid) and 7 (b invalid) both have b = 0 and e = 0, so the
+  // remaining 18 still give intercept 1 and slope 0.5 exactly, with residual sum 16 over 16 degrees of freedom.
+  const r = handR(1), b = [...handB];
+  r[2] = NaN; b[7] = NaN;
+  const gap = buyAndHoldReading({r, b, k: 1, ...base});
+  assert.equal(gap.fit.n, 18); near(gap.fit.intercept, 1, 1e-15); near(gap.fit.slope, 0.5, 1e-15);
+  near(gap.fit.seIntercept, Math.sqrt(1 / 18), 1e-15); near(gap.pIntercept, 1 - seriesCdf(Math.sqrt(18), 16), 1e-13);
+  // The adjusted series is 1 + e with NaN in windows 2 and 7, in place: its lag-1 autocorrelation is the one of
+  // that series, not of the 18 values pushed together.
+  const adjustedByHand = handE.map((x, w) => w === 2 || w === 7 ? NaN : 1 + x);
+  assert.equal(gap.adjusted.n, 18);
+  near(gap.adjusted.lag1, autocorrelationByHand(adjustedByHand, 1), 1e-12);
+  assert.notEqual(Math.round(gap.adjusted.lag1 * 1e9), Math.round(autocorrelationByHand(adjustedByHand.filter(isValid), 1) * 1e9));
+  assert.equal(gap.adjusted.pResample, slowConfirmationResampleP(adjustedByHand, resamples, seed));
+  // Fewer valid windows than minValidWindows: "no" whatever p is; the same data with the bar at 18 is "yes".
+  assert.ok(gap.p < 0.05);
+  assert.equal(gap.reading, 'no'); assert.deepEqual(gap.conditions, {enoughWindows: false, positiveIntercept: true, pBelowThreshold: true});
+  assert.equal(buyAndHoldReading({r, b, k: 1, minValidWindows: 18, ...base}).reading, 'yes');
+  // The windows are counted where r and b are both valid: 19 have a valid r and 19 a valid b, but only 18 have
+  // both, so a bar of 19 is not met.
+  assert.equal(r.filter(isValid).length, 19); assert.equal(b.filter(isValid).length, 19);
+  const at19 = buyAndHoldReading({r, b, k: 1, minValidWindows: 19, ...base});
+  assert.equal(at19.reading, 'no'); assert.equal(at19.conditions.enoughWindows, false);
+  // 19 valid windows against the protocol's 20.
+  const nineteen = handR(1); nineteen[19] = NaN;
+  const short = buyAndHoldReading({r: nineteen, b: handB, k: 1, ...base});
+  assert.equal(short.fit.n, 19); assert.equal(short.reading, 'no'); assert.equal(short.conditions.enoughWindows, false);
+  assert.equal(buyAndHoldReading({r: nineteen, b: handB, k: 1, minValidWindows: 19, ...base}).reading, 'yes');
+  // Constant b: no slope can be fitted, so the fit is undefined, the adjusted series is empty, p is 1: "no".
+  const flat = buyAndHoldReading({r: handR(1), b: handB.map(() => 3), k: 1, ...base});
+  assert.ok(Number.isNaN(flat.fit.intercept) && Number.isNaN(flat.fit.slope));
+  assert.deepEqual([flat.pIntercept, flat.adjusted.n, flat.adjusted.p, flat.p, flat.reading], [1, 0, 1, 1, 'no']);
+  assert.deepEqual(flat.conditions, {enoughWindows: true, positiveIntercept: false, pBelowThreshold: false});
+  // Fewer than 3 valid windows: a line goes through two points, but there are no degrees of freedom left for its
+  // standard error, so pIntercept is 1 and the reading "no" even with the bar at 2.
+  const two = buyAndHoldReading({r: [NaN, 3, 5, NaN], b: [1, 1, 2, NaN], k: 1, minValidWindows: 2, ...base});
+  assert.equal(two.fit.n, 2); near(two.fit.intercept, 1, 1e-15); near(two.fit.slope, 2, 1e-15);
+  assert.deepEqual([two.pIntercept, two.p, two.reading], [1, 1, 'no']);
+  // A perfect fit (residual sd 0): r = 1 + 0.5 b exactly. se(intercept) is 0, which the fit reports as p 1, and
+  // r - slope * b is constant, which the confirmation test also reports as p 1: "no", not an infinitely strong yes.
+  const exact = buyAndHoldReading({r: handR(1, 0.5, 0), b: handB, k: 1, ...base});
+  near(exact.fit.intercept, 1, 1e-15); assert.equal(exact.fit.seIntercept, 0);
+  assert.deepEqual([exact.pIntercept, exact.adjusted.sd, exact.adjusted.p, exact.p, exact.reading], [1, 0, 1, 1, 'no']);
+  // Intercept below 0 and exactly 0: "no", the first with a large p, the second with t = 0 and p one half.
+  const below = buyAndHoldReading({r: handR(-1), b: handB, k: 1, ...base});
+  near(below.fit.intercept, -1, 1e-15); assert.equal(below.reading, 'no');
+  assert.deepEqual(below.conditions, {enoughWindows: true, positiveIntercept: false, pBelowThreshold: false});
+  const zero = buyAndHoldReading({r: handR(0), b: handB, k: 1, ...base});
+  assert.equal(zero.fit.intercept, 0); near(zero.pIntercept, 0.5, 1e-15); assert.equal(zero.reading, 'no');
+  assert.equal(zero.conditions.positiveIntercept, false);
+  // Mostly long exposure: r = -0.05 + 0.8 b + 0.1 e with b = 2 + (-2..2) has a mean of 1.55 and passes the
+  // confirmation test on its own by a wide margin, but beyond 0.8 of buy-and-hold it earns less than nothing.
+  const upB = handB.map(x => 2 + x), longOnly = upB.map((x, w) => -0.05 + 0.8 * x + 0.1 * handE[w]);
+  assert.ok(confirmationP(longOnly, base).p < 0.01);
+  const long = buyAndHoldReading({r: longOnly, b: upB, k: 1, ...base});
+  near(long.fit.intercept, -0.05, 1e-12); near(long.fit.slope, 0.8, 1e-12); assert.equal(long.reading, 'no');
+});
+
+test('buyAndHoldReading: p is the larger of the two p-values, whichever it is, and the adjusted p is the larger of pT and the resample p', () => {
+  const resamples = 2000, seed = 20261118, base = {resamples, seed};
+  // The intercept's p-value is the larger. The worked example with b shifted up by 10 (mean 10, like a market that
+  // rose): e is still orthogonal to the constant and to b, so intercept 1 and slope 0.5 exactly, and r - 0.5 b is
+  // the same 1 + e, with the same tiny adjusted p (1 in 2,000). But se(intercept) now carries mean(b)^2 / sxx:
+  // sqrt((16 / 18) (1 / 20 + 100 / 40)), so t = 0.66 and the intercept's p-value is about 0.26. The reading is "no".
+  const upB = handB.map(x => 10 + x), up = buyAndHoldReading({r: upB.map((x, w) => 1 + 0.5 * x + handE[w]), b: upB, k: 1, ...base});
+  near(up.fit.intercept, 1, 1e-12); near(up.fit.slope, 0.5, 1e-13);
+  const seUp = Math.sqrt((16 / 18) * (1 / 20 + 100 / 40));
+  near(up.fit.seIntercept, seUp, 1e-12); near(up.pIntercept, 1 - seriesCdf(1 / seUp, 18), 1e-12);
+  assert.equal(up.adjusted.pResample, slowConfirmationResampleP(handE.map(x => 1 + x), resamples, seed));
+  assert.ok(up.pIntercept > 0.25 && up.adjusted.p < 0.001, `${up.pIntercept} ${up.adjusted.p}`);
+  assert.equal(up.p, up.pIntercept);
+  assert.deepEqual([up.reading, up.conditions], ['no', {enoughWindows: true, positiveIntercept: true, pBelowThreshold: false}]);
+  // The adjusted series' t-based p-value is the largest of the three. b in the order 0, -2, 2, -1, 1 and e = 1, 1,
+  // 1, -1.5, -1.5 four times: e sums to 0 and e . b = 0 - 2 + 2 + 1.5 - 1.5 = 0, so r = 0.2 + 0.5 b + e fits with
+  // intercept 0.2 and slope 0.5 exactly and residual sum of squares 30. r - 0.5 b = 0.2 + e runs in stretches, with
+  // lag-1 autocorrelation (4 x 2.75 - 3 x 1.5) / 30 = 6.5 / 30, so its factor shrinks the score below the
+  // intercept's t and pT lies above both the intercept's p-value and the resample p-value.
+  const order = Array.from({length: 20}, (_, w) => [0, -2, 2, -1, 1][w % 5]), runs = Array.from({length: 20}, (_, w) => [1, 1, 1, -1.5, -1.5][w % 5]);
+  const tilted = buyAndHoldReading({r: order.map((x, w) => 0.2 + 0.5 * x + runs[w]), b: order, k: 1, resamples: 10000, seed});
+  near(tilted.fit.intercept, 0.2, 1e-12); near(tilted.fit.slope, 0.5, 1e-13);
+  near(tilted.pIntercept, 1 - seriesCdf(0.2 / Math.sqrt(30 / 18 / 20), 18), 1e-12);
+  const lag1 = 6.5 / 30, scoreByHand = 0.2 * Math.sqrt(20) / Math.sqrt(30 / 19) * Math.sqrt((1 - lag1) / (1 + lag1));
+  near(tilted.adjusted.lag1, lag1, 1e-12); near(tilted.adjusted.score, scoreByHand, 1e-12);
+  near(tilted.adjusted.pT, 1 - seriesCdf(scoreByHand, 19), 1e-12);
+  assert.ok(tilted.adjusted.pT > tilted.adjusted.pResample + 0.02 && tilted.adjusted.pT > tilted.pIntercept + 0.02,
+    `${tilted.adjusted.pT} ${tilted.adjusted.pResample} ${tilted.pIntercept}`);
+  assert.equal(tilted.adjusted.p, tilted.adjusted.pT); assert.equal(tilted.p, tilted.adjusted.pT);
+  assert.equal(tilted.reading, 'no');
 });

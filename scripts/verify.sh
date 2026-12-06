@@ -10,6 +10,8 @@ export REQUIRE_BROWSER=1
 
 echo "== existing JavaScript tests (unchanged app) =="
 npm test
+echo "== research harness tests (synthetic data only; no market data is fetched) =="
+npm run test:research
 echo "== JavaScript goldens still match the existing JS =="
 node --test parity/*.test.mjs parity/*/*.test.mjs
 echo "== Python backend tests (unit, API, parity vs JS goldens, contract drift) =="

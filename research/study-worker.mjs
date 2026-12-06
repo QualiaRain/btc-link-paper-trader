@@ -7,9 +7,10 @@ import {runEngine} from './engine-run.mjs';
 import {loadHoldThroughEngine} from './holdthrough-oracle.mjs';
 
 // DESIGN GRID: one design window, every setting, default costs. A window below the protocol's coverage floor is
-// invalid for every setting (PROTOCOL.md Reading 7: "dropped for every setting before any statistic is
-// computed": it is never simulated); a setting the app would refuse for lack of causal warmup is invalid for that
-// window. Both are returned as NaN. The window's label is checked here as well as in runDesignGrid: a window that
+// invalid for every setting and is never simulated; a setting the app would refuse for lack of causal warmup is
+// invalid for that window. Both are returned as NaN, which keeps the window's place in the order (PROTOCOL.md
+// Reading 7: it "enters none of that setting's counts, means, standard deviations or scores, and it keeps its place
+// in the window order"). The window's label is checked here as well as in runDesignGrid: a window that
 // is not a design window is refused before any price is read.
 export function gridTask(context, {window}) {
   if (window.set !== 'design') throw new Error(`The design grid was handed window ${window.index} (${window.set}); design windows only`);
@@ -37,13 +38,15 @@ let holdThroughEngine = null;
 // ENGINE CHECK: one window of one nominee through the fast simulator and through an engine (PROTOCOL.md,
 // Simulation: "families P, R, X and L through the unmodified engine (R, X and L by feeding it the history their
 // rule reads), hold-through nominees through research/holdthrough-oracle.mjs"). research/engine-run.mjs builds
-// the frames for both engines; the oracle is passed for hold-through settings only. Compared by the caller.
+// the frames for both engines; the oracle is passed for hold-through settings only. Compared by the caller. Each
+// side keeps the setting's account (finalValue, returnPct, fills) and the comparison account (buyHoldValue,
+// buyHoldReturnPct), since b decides the buy-and-hold reading beside every label (Amendment 2).
 export async function engineTask(context, {window, setting, costs, detail = false}) {
   const prepared = prepareWindow(context.market, window, context.protocol);
   if (!prepared.valid) return {index: window.index, windowValid: false};
   const engine = setting.holdThrough ? (holdThroughEngine ??= await loadHoldThroughEngine()) : undefined;
-  const pick = r => r.valid ? {valid: true, finalValue: r.finalValue, returnPct: r.returnPct, fills: r.fills}
-    : {valid: false, invalidReason: r.invalidReason};
+  const pick = r => r.valid ? {valid: true, finalValue: r.finalValue, returnPct: r.returnPct, fills: r.fills,
+    buyHoldValue: r.buyHoldValue, buyHoldReturnPct: r.buyHoldReturnPct} : {valid: false, invalidReason: r.invalidReason};
   return {index: window.index, windowValid: true, fast: pick(simulate(context.market, prepared, setting, costs, {detail})),
     engine: pick(runEngine(context.market, prepared, setting, costs, {engine}))};
 }
