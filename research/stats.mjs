@@ -409,3 +409,46 @@ export function confirmationP(xs, {resamples = 10000, seed = 20261118} = {}) {
   result.p = Math.max(result.pT, result.pResample);
   return result;
 }
+
+// Autocorrelation at lag j (PROTOCOL.md, Reading 9): the sum of products of deviations over pairs of VALID windows
+// exactly j places apart in window order, divided by the same sum of squared deviations as lag 1 (over every valid
+// window, about the mean of the valid entries). Reported as computed, not floored. lag 1 equals
+// lag1Autocorrelation(xs). 0 when sd is 0 (which includes fewer than two valid entries); 0 when no pair is j apart.
+export function autocorrelationAt(xs, lag) {
+  if (!Number.isInteger(lag) || lag < 1) throw new RangeError('lag must be a positive integer');
+  const values = validEntries(xs), m = moments(values);
+  if (m.sd === 0) return 0;
+  let products = 0, squares = 0;
+  for (let w = 0; w < xs.length; w++) {
+    const deviation = xs[w] - m.mean;
+    if (deviation !== deviation) continue;
+    squares += deviation * deviation;
+    if (w >= lag) {
+      const earlier = xs[w - lag] - m.mean;
+      if (earlier === earlier) products += earlier * deviation;
+    }
+  }
+  return products / squares;
+}
+
+// "More than a share of buy-and-hold: yes or no" (PROTOCOL.md, Confirmation, as amended by Amendment 2). r: a
+// nominee's returns aligned to its confirmation windows, NaN where invalid for it; b: the comparison account's
+// returns aligned to the same windows. Fit r = intercept + slope * b by least squares over the windows valid for
+// both (ols). The reading's p-value is the larger of the fit's one-sided p-value for intercept > 0 (Student's t,
+// n - 2 degrees of freedom) and confirmationP of the series r - slope * b. "yes" needs at least minValidWindows
+// valid windows, intercept > 0 and p < 0.05 / k; anything else, including an undefined fit, is "no".
+export function buyAndHoldReading({r, b, k, minValidWindows = 20, resamples = 10000, seed = 20261118}) {
+  if (!Number.isInteger(k) || k < 1) throw new RangeError('k is the number of nominees, a positive integer');
+  const fit = ols(r, b), threshold = 0.05 / k;
+  if (r.length !== b.length) throw new RangeError('r and b must have the same length');
+  const adjusted = new Float64Array(r.length);
+  for (let w = 0; w < r.length; w++) adjusted[w] = (r[w] === r[w] && b[w] === b[w]) ? r[w] - fit.slope * b[w] : NaN;
+  const test = fit.slope === fit.slope ? confirmationP(adjusted, {resamples, seed})
+    : confirmationP(new Float64Array(0), {resamples, seed});
+  const pIntercept = fit.pInterceptGreater === fit.pInterceptGreater ? fit.pInterceptGreater : 1;
+  const p = Math.max(pIntercept, test.p);
+  const conditions = {enoughWindows: fit.n >= minValidWindows, positiveIntercept: fit.intercept > 0,
+    pBelowThreshold: p < threshold};
+  const reading = conditions.enoughWindows && conditions.positiveIntercept && conditions.pBelowThreshold ? 'yes' : 'no';
+  return {reading, p, pIntercept, threshold, minValidWindows, conditions, fit, adjusted: test};
+}
