@@ -277,7 +277,7 @@ const noSpreadBound = (largest, m) => 2 * m * (ZERO_SPREAD * largest) ** 2;
 // Each resample draws as many window indices as there are columns, with replacement, ONE draw shared by every
 // setting: window = floor(u * columns) for consecutive u from a single mulberry32(seed) stream, resample after
 // resample. The draws do not depend on returns or eligible, so two calls with the same seed and column count
-// (one family, then all families pooled) see the same resampled windows.
+// (each family, then all families pooled) see the same resampled windows.
 // In each resample, for every eligible setting: mean*, sd* (n - 1 denominator) and m* over the drawn windows
 // that are valid for it, counted as often as drawn; the setting is skipped in that resample when m* < 2 or sd*
 // is 0; its statistic is (mean* - mean(c)) / (sd* / sqrt(m*)), with mean(c) the full-sample mean. The
@@ -287,7 +287,7 @@ const noSpreadBound = (largest, m) => 2 * m * (ZERO_SPREAD * largest) ** 2;
 // result is observedMax -Infinity, argmax -1, p 1. p is a plain share (no +1): 0 means below 1 / resamples.
 //
 // How often this p-value falls below 0.05 when no setting has a positive mean is measured, not assumed:
-// research/calibration.mjs, and PROTOCOL.md "What the two tests can and cannot do".
+// research/calibration.mjs, and PROTOCOL.md "What the tests can and cannot do".
 //
 // Cost: about 1.5 ns per setting x column x resample on typed arrays (about 10 s for 13,200 x 50 x 10,000).
 export function searchAdjustedP({returns, eligible, resamples = 10000, seed = 20261118}) {
@@ -408,4 +408,47 @@ export function confirmationP(xs, {resamples = 10000, seed = 20261118} = {}) {
   result.pResample = reached / resamples;
   result.p = Math.max(result.pT, result.pResample);
   return result;
+}
+
+// Autocorrelation at lag j (PROTOCOL.md, Reading 9): the sum of products of deviations over pairs of VALID windows
+// exactly j places apart in window order, divided by the same sum of squared deviations as lag 1 (over every valid
+// window, about the mean of the valid entries). Reported as computed, not floored. lag 1 equals
+// lag1Autocorrelation(xs). 0 when sd is 0 (which includes fewer than two valid entries); 0 when no pair is j apart.
+export function autocorrelationAt(xs, lag) {
+  if (!Number.isInteger(lag) || lag < 1) throw new RangeError('lag must be a positive integer');
+  const values = validEntries(xs), m = moments(values);
+  if (m.sd === 0) return 0;
+  let products = 0, squares = 0;
+  for (let w = 0; w < xs.length; w++) {
+    const deviation = xs[w] - m.mean;
+    if (deviation !== deviation) continue;
+    squares += deviation * deviation;
+    if (w >= lag) {
+      const earlier = xs[w - lag] - m.mean;
+      if (earlier === earlier) products += earlier * deviation;
+    }
+  }
+  return products / squares;
+}
+
+// "More than a share of buy-and-hold: yes or no" (PROTOCOL.md, Confirmation, as amended by Amendment 2). r: a
+// nominee's returns aligned to its confirmation windows, NaN where invalid for it; b: the comparison account's
+// returns aligned to the same windows. Fit r = intercept + slope * b by least squares over the windows valid for
+// both (ols). The reading's p-value is the larger of the fit's one-sided p-value for intercept > 0 (Student's t,
+// n - 2 degrees of freedom) and confirmationP of the series r - slope * b. "yes" needs at least minValidWindows
+// valid windows, intercept > 0 and p < 0.05 / k; anything else, including an undefined fit, is "no".
+export function buyAndHoldReading({r, b, k, minValidWindows = 20, resamples = 10000, seed = 20261118}) {
+  if (!Number.isInteger(k) || k < 1) throw new RangeError('k is the number of nominees, a positive integer');
+  const fit = ols(r, b), threshold = 0.05 / k;
+  if (r.length !== b.length) throw new RangeError('r and b must have the same length');
+  const adjusted = new Float64Array(r.length);
+  for (let w = 0; w < r.length; w++) adjusted[w] = (r[w] === r[w] && b[w] === b[w]) ? r[w] - fit.slope * b[w] : NaN;
+  const test = fit.slope === fit.slope ? confirmationP(adjusted, {resamples, seed})
+    : confirmationP(new Float64Array(0), {resamples, seed});
+  const pIntercept = fit.pInterceptGreater === fit.pInterceptGreater ? fit.pInterceptGreater : 1;
+  const p = Math.max(pIntercept, test.p);
+  const conditions = {enoughWindows: fit.n >= minValidWindows, positiveIntercept: fit.intercept > 0,
+    pBelowThreshold: p < threshold};
+  const reading = conditions.enoughWindows && conditions.positiveIntercept && conditions.pBelowThreshold ? 'yes' : 'no';
+  return {reading, p, pIntercept, threshold, minValidWindows, conditions, fit, adjusted: test};
 }

@@ -17,14 +17,15 @@ import {runEngine} from './engine-run.mjs';
 import {loadHoldThroughEngine} from './holdthrough-oracle.mjs';
 import {syntheticMarket} from './synthetic.mjs';
 import {mean, sampleSd, tStat, tTestGreaterP, score, lag1Autocorrelation, autocorrelationFactor, skewness, searchAdjustedP,
-  confirmationP, ols, signTestPValue, mulberry32} from './stats.mjs';
-import {FORMAT as STORE_FORMAT, SOURCE, EXPLORATION_FROM, RESERVED_FROM, explorationMonths, manifestBounds, manifestPath,
-  monthKey, monthPaths, monthRange, sha256Hex, storeCompleteness} from './dataset.mjs';
+  confirmationP, ols, signTestPValue, mulberry32, autocorrelationAt, buyAndHoldReading} from './stats.mjs';
+import {FORMAT as STORE_FORMAT, SOURCE, EXCHANGE_ORIGIN, EXPLORATION_FROM, RESERVED_FROM, explorationMonths, manifestBounds,
+  manifestPath, monthKey, monthPaths, monthRange, sha256Hex, storeCompleteness, receiptsFromExchange} from './dataset.mjs';
+import {COINBASE_URL} from './fetch-candles.mjs';
 import {FAMILIES, AXES, familySettings, allSettings, neighbours, DEFAULT_SETTING, COSTS} from './settings.mjs';
 import {runStudy, summaryText, prepareWindows, runDesignGrid, scoreRows, scoreDesign, nominateFamily, confirmationLabel,
-  confirmNominees, compareExact, exactCheck, costHurdle, codeState, READINGS, FURTHER_READINGS, MODULES, REFERENCE_ENGINE,
-  REFERENCES, referenceFor, feedsHistory} from './study.mjs';
-import {renderResults, pValue, LIMITS, TEST_LIMITS, SECTIONS} from './report.mjs';
+  confirmNominees, comparisonReturns, comparisonRow, descriptiveFigures, COMPARISON_CARRIER, compareExact, exactCheck, costHurdle,
+  codeState, READINGS, FURTHER_READINGS, MODULES, REFERENCE_ENGINE, REFERENCES, referenceFor, feedsHistory} from './study.mjs';
+import {renderResults, pValue, labelWithReading, READING_WORDS, LIMITS, TEST_LIMITS, SECTIONS} from './report.mjs';
 import {gridTask, engineTask} from './study-worker.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -34,9 +35,29 @@ const scratch = () => { const dir = mkdtempSync(join(tmpdir(), 'paper-trail-stud
 process.on('exit', () => { for (const dir of temporary) rmSync(dir, {recursive: true, force: true}); });
 const byId = Object.fromEntries(allSettings().map(setting => [setting.id, setting]));
 const LABELS = ['confirmed at default costs', 'confirmed and cost-robust', 'not confirmed'];
+// PROTOCOL.md, Confirmation (Amendment 2): "More than a share of buy-and-hold: yes or no. Stated beside the label of
+// every nominee, wherever the label is printed." Every label a text prints (the report and the summary print them in
+// capitals, through report.mjs labelWithReading) must be followed at once by the reading; a label in lower case in
+// bold, the form the report used before, must not appear at all. Returns how many labels the text prints.
+function labelsCarryTheReading(text) {
+  const printed = [...text.matchAll(/(NOT CONFIRMED|CONFIRMED AT DEFAULT COSTS|CONFIRMED AND COST-ROBUST)(.{0,48})/g)];
+  for (const [, label, after] of printed)
+    assert.match(after, /^; more than a share of buy-and-hold: (yes|no)\b/, `a label without the reading beside it: ${label}${after}`);
+  assert.doesNotMatch(text, /\*\*(not confirmed|confirmed at default costs|confirmed and cost-robust)\*\*/i);
+  return printed.length;
+}
 const plain = value => JSON.parse(JSON.stringify(value));   // what a record holds after its JSON round trip
 // The two words the repository reserves for claims it does not make, and a third the report must not use.
 const RESERVED = new RegExp(`\\b(${['ed' + 'ge', 'al' + 'pha', 'guar' + 'anteed'].join('|')})\\b`, 'i');
+
+// Reading 9's autocorrelation at lag j written out: every pair of valid windows exactly j places apart, over the
+// sum of squared deviations of all valid windows from their mean.
+function autocorrelationByHand(xs, lag) {
+  const valid = xs.filter(x => !Number.isNaN(x)), m = valid.reduce((sum, x) => sum + x, 0) / valid.length;
+  let products = 0;
+  for (let i = 0; i + lag < xs.length; i++) if (!Number.isNaN(xs[i]) && !Number.isNaN(xs[i + lag])) products += (xs[i] - m) * (xs[i + lag] - m);
+  return products / valid.reduce((sum, x) => sum + (x - m) ** 2, 0);
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // The scaled-down protocol: 20 windows of 2 days, 10 design + 10 confirmation, 920 of the 13,200 settings, and
@@ -574,7 +595,7 @@ test('dry run: determinism, and the worker count does not change a result', () =
 });
 
 test('dry run: every step leaves its part of the record', () => {
-  assert.equal(R.format, 'paper-trail-exploration-v2');
+  assert.equal(R.format, 'paper-trail-exploration-v3');
   assert.match(R.status, /Exploration, not evidence/);
   assert.ok(A.bytes < 2e6);
   // Every non-default option is a recorded deviation with its reason; a path outside the working directory is
@@ -706,10 +727,33 @@ test('dry run: every step leaves its part of the record', () => {
       assert.deepEqual(level.worst, {index: c.perWindow[ranValues.indexOf(Math.min(...ranValues))].index, r: Math.min(...ranValues)});
     }
     assert.deepEqual([c.meanFills, c.meanFees], [mean(c.perWindow.map(w => w.fills)), mean(c.perWindow.map(w => w.fees))]);
-    // r regressed on b (not the other way round), and the comparison account's own mean.
-    assert.deepEqual(c.regression, plain(ols(valid, c.perWindow.map(w => w.b))));
-    assert.ok(c.regression.n === 9 && Number.isFinite(c.regression.intercept + c.regression.slope));
+    // The buy-and-hold reading: research/stats.mjs on r and the comparison account's b on the same ten windows
+    // (b from the record's own row, null below the coverage floor), with k = 4, this protocol's minimum of 8 valid
+    // windows and the run's 300 resamples. Its fit is r regressed on b (not the other way round).
+    const b = CONFIRMATION.map(w => R.comparison.perWindow.find(row => row.index === w.index).b ?? NaN);
+    assert.deepEqual(c.buyAndHold, plain(buyAndHoldReading({r, b, k: 4, minValidWindows: 8, resamples: 300})));
+    assert.deepEqual(c.buyAndHold.fit, plain(ols(valid, c.perWindow.map(w => w.b))));
+    assert.ok(c.buyAndHold.fit.n === 9 && Number.isFinite(c.buyAndHold.fit.intercept + c.buyAndHold.fit.slope));
+    assert.ok(['yes', 'no'].includes(c.buyAndHold.reading) && c.buyAndHold.threshold === 0.05 / 4 && c.buyAndHold.minValidWindows === 8);
+    assert.equal(c.buyAndHold.p, Math.max(c.buyAndHold.pIntercept, c.buyAndHold.adjusted.p));
     assert.equal(c.meanComparison, mean(c.perWindow.map(w => w.b)));
+    // The descriptive figures of Reading 9, computed again here without research/study.mjs. Lags 1 to 4 pair valid
+    // windows exactly j places apart: window 14 is below the coverage floor, so 13 and 15 are not a pair at lag 1
+    // but are one at lag 2, and the figure is not the one the series would give with window 14 taken out.
+    const d = c.descriptive, at14 = CONFIRMATION.findIndex(w => w.index === 14);
+    assert.ok(Number.isNaN(r[at14]) && !Number.isNaN(r[at14 - 1]) && !Number.isNaN(r[at14 + 1]));
+    assert.deepEqual(d.autocorrelation.map(a => a.lag), [1, 2, 3, 4]);
+    d.autocorrelation.forEach(({lag, value}) => {
+      assert.ok(Math.abs(value - autocorrelationByHand(r, lag)) < 1e-12, `lag ${lag}`);
+      assert.equal(value, autocorrelationAt(r, lag));
+    });
+    assert.notEqual(d.autocorrelation[0].value, autocorrelationAt(valid, 1), 'the invalid window keeps its place');
+    // The halves: windows 10 to 14 and 15 to 19 (here; 50 to 61 and 62 to 73 in the protocol), window 14 left out.
+    const halfMean = (from, to) => mean(c.perWindow.filter(w => w.index >= from && w.index <= to).map(w => w.r));
+    assert.deepEqual(d.halves, plain([{from: 10, to: 14, n: 4, mean: halfMean(10, 14)}, {from: 15, to: 19, n: 5, mean: halfMean(15, 19)}]));
+    // The lowest third: floor(9 / 3) = 3 windows with the smallest b, ties to the earlier window.
+    const lowest = [...c.perWindow].sort((x, y) => x.b - y.b || x.index - y.index).slice(0, 3).sort((x, y) => x.index - y.index);
+    assert.deepEqual(d.lowestThird, plain({n: 3, of: 9, windows: lowest.map(w => w.index), mean: mean(lowest.map(w => w.r))}));
     for (const asset of ASSETS) {
       const d = c.direction[asset];
       assert.deepEqual([d.hits, d.misses, d.flat], [0, 1, 2].map(at => c.perWindow.reduce((sum, w) => sum + w.direction[asset][at], 0)));
@@ -740,17 +784,31 @@ test('dry run: every step leaves its part of the record', () => {
     nominees: R.nominees.map(n => byId[n.id]), protocol: {...SCALED, minValidConfirmationWindows: 10}, resamples: 300});
   assert.deepEqual(strict.map(c => [c.label, c.conditions.enoughWindows, c.n, c.p]), R.nominees.map(n => ['not confirmed', false, 9, n.confirmation.p]));
 
+  // The comparison account's own row (Reading 8): b on every confirmation window above the floor, through the same
+  // confirmation calculation with the same k. Each nominee's own run of a window gives the same b.
+  const bAll = CONFIRMATION.map(w => R.comparison.perWindow.find(row => row.index === w.index).b ?? NaN);
+  assert.deepEqual(R.comparison.perWindow.map(w => w.index), CONFIRMATION.map(w => w.index));
+  assert.deepEqual(R.comparison.perWindow.filter(w => w.b === null).map(w => w.index), [14]);
+  for (const nominee of R.nominees) for (const w of nominee.confirmation.perWindow) assert.equal(w.b, bAll[w.index - 10]);
+  const {score: bScore, ...bTest} = confirmationP(bAll, {resamples: 300});
+  assert.deepEqual({...R.comparison, account: null, source: null, perWindow: null}, plain({account: null, source: null, k: 4, minValidWindows: 8,
+    threshold: 0.05 / 4, ...bTest, T: bScore, sharePositive: bAll.filter(x => x > 0).length / 9,
+    conditions: {enoughWindows: true, positiveMean: bTest.mean > 0, pBelowThreshold: bTest.p < 0.05 / 4},
+    meetsConfirmedConditions: bTest.mean > 0 && bTest.p < 0.05 / 4, perWindow: null}));
+  assert.equal(R.comparison.n, 9);
+
   // Step 6: every nominee through an engine, and which one (PROTOCOL.md, Simulation).
   const exact = Object.fromEntries(R.nominees.map(n => [n.family, n.exactCheck]));
-  assert.deepEqual({...exact.P, maxRelativeDifference: 0}, {id: exact.P.id, reference: 'unmodified engine', fedHistory: false, tolerance: 1e-9,
-    windowsCompared: 17, windowsRefusedByBoth: 1, maxRelativeDifference: 0, fillsEqual: true});
+  assert.deepEqual({...exact.P, maxRelativeDifference: 0, maxComparisonDifference: 0}, {id: exact.P.id, reference: 'unmodified engine',
+    fedHistory: false, tolerance: 1e-9, windowsCompared: 17, windowsRefusedByBoth: 1, maxRelativeDifference: 0, maxComparisonDifference: 0,
+    fillsEqual: true});
   assert.deepEqual(FAMILIES.filter(f => exact[f]).map(f => [f, exact[f].reference, exact[f].fedHistory, exact[f].windowsCompared, exact[f].windowsRefusedByBoth]), [
     ['P', 'unmodified engine', false, 17, 1],
     ['H', 'engine with its scheduled-decision branch replaced (hold-through oracle)', false, 17, 1],
     ['X', 'unmodified engine fed the history the rule reads', true, 17, 1],
     // Long lookback with hold-through: the oracle engine, handed the two-row history the long-lookback rule reads.
     ['L', 'engine with its scheduled-decision branch replaced (hold-through oracle)', true, 18, 0]]);
-  assert.ok(Object.values(exact).every(check => check.maxRelativeDifference <= 1e-9 && check.fillsEqual));
+  assert.ok(Object.values(exact).every(check => check.maxRelativeDifference <= 1e-9 && check.maxComparisonDifference <= 1e-9 && check.fillsEqual));
   assert.deepEqual([byId[exact.H.id].holdThrough, byId[exact.L.id].holdThrough], [true, true]);
 
   // Step 7: the default setting on all 20 windows, and the cost hurdle.
@@ -778,7 +836,9 @@ test('dry run: every step leaves its part of the record', () => {
   assert.deepEqual(text.split('\n').slice(0, 3), [...R.banner, 'Exploration study: simulated cash only. Exploration, not evidence.']);
   assert.ok(text.includes(`wrote ${A.path}`) && text.includes(`and ${A.reportPath}`));
   for (const nominee of R.nominees)
-    assert.ok(text.includes(`${nominee.id}:`) && text.includes(nominee.confirmation.label.toUpperCase()) && text.includes(nominee.exactCheck.reference));
+    assert.ok(text.includes(`${nominee.id}:`) && text.includes(`: ${labelWithReading(nominee.confirmation)} (intercept `) && text.includes(nominee.exactCheck.reference));
+  assert.equal(labelsCarryTheReading(text), R.nominees.length, 'every label the summary prints has the reading beside it');
+  assert.ok(text.includes(`Comparison account's own row (did simply holding pass?): mean ${R.comparison.mean >= 0 ? '+' : ''}${R.comparison.mean.toFixed(3)}% over 9 confirmation windows`));
   assert.ok(text.includes('windows agree with the engine with its scheduled-decision branch replaced (hold-through oracle), fed the history the rule reads'));
   // Neither the summary, the record nor the report uses a reserved word, nor anything that looks like an address.
   for (const written of [text, readFileSync(A.path, 'utf8'), A.report]) {
@@ -795,8 +855,11 @@ test('the engine check: every family agrees with its engine, hold-through throug
     const prepared = prepareWindow(TREND, window, SCALED);
     if (!prepared.valid) continue;
     const r = simulate(TREND, prepared, setting, COSTS.default, {detail: window.set === 'confirmation'});
-    expected.set(`${setting.id}|${window.index}`, {r: r.returnPct, fills: r.fills});
+    // As the study records them: b only on the confirmation windows the nominee ran (confirmNominees' perWindow).
+    expected.set(`${setting.id}|${window.index}`, {r: r.returnPct, fills: r.fills,
+      ...(window.set === 'confirmation' && r.valid ? {b: r.buyHoldReturnPct} : {})});
   }
+  assert.ok([...expected.values()].filter(v => v.b !== undefined).length >= 2 * picks.length, 'confirmation windows carry b');
   // "The record states which reference each nominee was checked against."
   assert.deepEqual(picks.map(referenceFor), [REFERENCES.engine, REFERENCES.history, REFERENCES.history, REFERENCES.history, REFERENCES.oracle, REFERENCES.oracle]);
   assert.deepEqual(picks.map(feedsHistory), [false, true, true, true, false, true]);
@@ -805,7 +868,7 @@ test('the engine check: every family agrees with its engine, hold-through throug
   const checks = await exactCheck({market: TREND, windows, nominees: picks, expected, protocol: SCALED, workers: 2});
   assert.deepEqual(checks.map(c => [c.id, c.reference, c.fedHistory, c.windowsCompared, c.windowsRefusedByBoth]),
     picks.map(s => [s.id, referenceFor(s), feedsHistory(s), 5, 0]));
-  assert.ok(checks.every(c => c.maxRelativeDifference <= 1e-9 && c.fillsEqual && c.tolerance === 1e-9));
+  assert.ok(checks.every(c => c.maxRelativeDifference <= 1e-9 && c.maxComparisonDifference <= 1e-9 && c.fillsEqual && c.tolerance === 1e-9));
   assert.ok([...expected.values()].filter(v => v.fills > 0).length > 20, 'the compared runs traded');
   assert.deepEqual(await exactCheck({market: TREND, windows, nominees: picks, expected, protocol: SCALED, workers: 0}), checks);
 
@@ -813,9 +876,11 @@ test('the engine check: every family agrees with its engine, hold-through throug
   // the same numbers as runEngine called here.
   const context = {market: TREND, protocol: SCALED}, window = WINDOWS[8], prepared = prepareWindow(TREND, window, SCALED);
   const engine = runEngine(TREND, prepared, picks[0], COSTS.default), fast = simulate(TREND, prepared, picks[0], COSTS.default);
+  const kept = run => ({valid: true, finalValue: run.finalValue, returnPct: run.returnPct, fills: run.fills,
+    buyHoldValue: run.buyHoldValue, buyHoldReturnPct: run.buyHoldReturnPct});
   assert.deepEqual(await engineTask(context, {window, setting: picks[0], costs: COSTS.default}), {index: 8, windowValid: true,
-    fast: {valid: true, finalValue: fast.finalValue, returnPct: fast.returnPct, fills: fast.fills},
-    engine: {valid: true, finalValue: engine.finalValue, returnPct: engine.returnPct, fills: engine.fills}});
+    fast: kept(fast), engine: kept(engine)});
+  assert.ok(Number.isFinite(engine.buyHoldValue) && engine.buyHoldValue !== 1000, 'the engine reports its comparison account');
   assert.ok(engine.fills > 0);
   // Hold-through (F10 of the first review): the unmodified engine refuses it, so the rerun is on the oracle engine,
   // which holds positions the unmodified engine would sell and rebuy, hence fewer fills on the same window.
@@ -823,7 +888,7 @@ test('the engine check: every family agrees with its engine, hold-through throug
   for (const setting of [picks[4], picks[5]]) {
     assert.throws(() => runEngine(TREND, prepared, setting, COSTS.default), /holdThrough is not supported by runEngine/);
     const oracle = runEngine(TREND, prepared, setting, COSTS.default, {engine: hold}), task = await engineTask(context, {window, setting, costs: COSTS.default});
-    assert.deepEqual(task.engine, {valid: true, finalValue: oracle.finalValue, returnPct: oracle.returnPct, fills: oracle.fills});
+    assert.deepEqual(task.engine, kept(oracle));
     const sellsAndRebuys = runEngine(TREND, prepared, {...setting, holdThrough: false}, COSTS.default);
     assert.ok(oracle.fills > 0 && oracle.fills < sellsAndRebuys.fills, `${oracle.fills} fills held through, ${sellsAndRebuys.fills} without`);
   }
@@ -836,22 +901,101 @@ test('the engine check: every family agrees with its engine, hold-through throug
       new RegExp(`Exact check FAILED.*${id}, window 9: a fresh fast simulation differs`));
     const miscounted = new Map(expected).set(key, {...expected.get(key), fills: expected.get(key).fills + 1});
     await assert.rejects(exactCheck({market: TREND, windows, nominees: picks, expected: miscounted, protocol: SCALED, workers: 2}), /Exact check FAILED/);
+    const otherB = new Map(expected).set(`${id}|10`, {...expected.get(`${id}|10`), b: expected.get(`${id}|10`).b + 1e-7});
+    await assert.rejects(exactCheck({market: TREND, windows, nominees: picks, expected: otherB, protocol: SCALED, workers: 0}),
+      new RegExp(`Exact check FAILED.*${id}, window 10: a fresh fast simulation differs`));
     const missing = new Map(expected); missing.delete(key);
     await assert.rejects(exactCheck({market: TREND, windows, nominees: picks, expected: missing, protocol: SCALED, workers: 0}), /window validity differs/);
   }
 
-  // The comparison itself, on hand-built runs: 1e-9 relative on finalValue, fills exactly, the same refusal.
-  const ran = (finalValue, fills) => ({valid: true, finalValue, returnPct: 100 * (finalValue / 1000 - 1), fills});
+  // The comparison itself, on hand-built runs: 1e-9 relative on finalValue and on the comparison account's value,
+  // fills exactly, the same refusal; b, where recorded, exactly.
+  const ran = (finalValue, fills, buyHoldValue = 1050) => ({valid: true, finalValue, returnPct: 100 * (finalValue / 1000 - 1), fills,
+    buyHoldValue, buyHoldReturnPct: 100 * (buyHoldValue / 1000 - 1)});
   const recorded = {r: ran(1010, 4).returnPct, fills: 4}, refusal = {valid: false, invalidReason: 'insufficient warmup'};
-  assert.deepEqual(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 4)}, recorded), {problems: [], compared: true, refused: false, difference: 0});
+  assert.deepEqual(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 4)}, recorded),
+    {problems: [], compared: true, refused: false, difference: 0, comparisonDifference: 0});
+  assert.deepEqual(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 4, 1050 * (1 + 5e-10))}, recorded).problems, []);
+  assert.deepEqual(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 4, 1050 * (1 + 5e-9))}, recorded).problems,
+    [`comparison account 1050 (fast) against ${1050 * (1 + 5e-9)} (engine)`]);
+  const b = ran(1010, 4).buyHoldReturnPct;
+  assert.deepEqual(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 4)}, {...recorded, b}).problems, []);
+  assert.match(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 4)}, {...recorded, b: b + 1e-12}).problems[0],
+    /differs from the value the study recorded/);
   assert.deepEqual(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010 * (1 + 5e-10), 4)}, recorded).problems, []);
   assert.match(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010 * (1 + 5e-9), 4)}, recorded).problems[0], /finalValue 1010 \(fast\) against/);
   assert.match(compareExact({windowValid: true, fast: ran(1010, 4), engine: ran(1010, 6)}, recorded).problems[0], /fills 4 \(fast\) against 6 \(engine\)/);
   assert.match(compareExact({windowValid: true, fast: ran(1010, 4), engine: refusal}, recorded).problems[0], /the engine refused \(insufficient warmup\), the fast simulator ran/);
-  assert.deepEqual(compareExact({windowValid: true, fast: refusal, engine: refusal}, {r: NaN, fills: 0}), {problems: [], compared: false, refused: true, difference: 0});
+  assert.deepEqual(compareExact({windowValid: true, fast: refusal, engine: refusal}, {r: NaN, fills: 0}),
+    {problems: [], compared: false, refused: true, difference: 0, comparisonDifference: 0});
   assert.match(compareExact({windowValid: true, fast: refusal, engine: refusal}, recorded).problems[0], /differs from the value the study recorded/);
   assert.deepEqual(compareExact({windowValid: false}, undefined).problems, []);
   assert.match(compareExact({windowValid: false}, recorded).problems[0], /window validity differs/);
+});
+
+test('Readings 8 and 9 by hand: b does not depend on a warmup refusal; the comparison row; the halves and the lowest third', () => {
+  // b on all twenty windows of the scaled protocol: NaN only below the coverage floor (windows 3 and 14). Window 0 is
+  // refused for every lookback setting (no warmup inside the range), and still has its b.
+  const prepared = WINDOWS.map(w => prepareWindow(TREND, w, SCALED)), b = comparisonReturns({market: TREND, windows: WINDOWS, prepared});
+  assert.deepEqual([...b].map(Number.isNaN), WINDOWS.map(w => [3, 14].includes(w.index)));
+  assert.equal(simulate(TREND, prepared[0], DEFAULT_SETTING, COSTS.default).invalidReason, 'insufficient warmup');
+  assert.ok(Number.isFinite(b[0]) && COMPARISON_CARRIER.family === 'L');
+  // It is the comparison account of every setting that runs on the window, whatever its family.
+  for (const setting of [DEFAULT_SETTING, byId['H-h60-l10-b160-s0'], byId['R-h60-l5-b0-s300'], byId['X-h15-l180-b40-s0'], byId['L-h1440-span40320-b320-s1000-hold1']])
+    prepared.forEach((p, i) => {
+      const run = p.valid ? simulate(TREND, p, setting, COSTS.default) : {valid: false};
+      if (run.valid) assert.equal(run.buyHoldReturnPct, b[i], `${setting.id}, window ${i}`);
+    });
+  R.defaultSetting.perWindow.forEach(w => { if (w.invalid === undefined) assert.equal(w.b, b[w.index]); });
+  // And it is the protocol's account, by hand from the first and last shared closes of the window: $500 into each
+  // asset at the ask plus slippage, less the fee, sold at the bid less slippage, less the fee (2 + 2 + 3 bps).
+  for (const i of [0, 7, 16]) {
+    const p = prepared[i], fee = 2e-4, slip = 2e-4, half = 3e-4;
+    const value = ASSETS.reduce((sum, asset) => sum + 500 / (1 + fee) / (p.close[asset][0] * (1 + half) * (1 + slip)) *
+      p.close[asset][p.shared - 1] * (1 - half) * (1 - slip) * (1 - fee), 0);
+    assert.ok(Math.abs(b[i] - 100 * (value / 1000 - 1)) < 1e-10, `window ${i}`);
+  }
+  // At feeBps 10 the account pays more, so its return is lower on every window.
+  const dearer = comparisonReturns({market: TREND, windows: WINDOWS, prepared, costs: COSTS.fee10});
+  b.forEach((value, i) => { if (!Number.isNaN(value)) assert.ok(dearer[i] < value); });
+
+  // The comparison account's own row: the confirmation calculation and the conditions of "confirmed at default
+  // costs" applied to b, with the same k. Twenty windows of 1 and 2 pass at k = 5; nineteen do not (fewer than 20);
+  // with no nominee there is no k and no verdict.
+  const conf = protocolWindows(PROTOCOL).filter(w => w.set === 'confirmation'), steady = conf.map((w, i) => (i < 4 ? NaN : 1 + (i % 2)));
+  const row = comparisonRow({b: steady, windows: conf, k: 5});
+  assert.deepEqual([row.k, row.n, row.threshold, row.conditions, row.meetsConfirmedConditions, row.minValidWindows],
+    [5, 20, 0.01, {enoughWindows: true, positiveMean: true, pBelowThreshold: true}, true, 20]);
+  assert.equal(row.p, confirmationP(steady).p); assert.equal(row.T, confirmationP(steady).score);
+  assert.deepEqual(row.perWindow.slice(3, 5), [{index: 53, b: NaN}, {index: 54, b: 1}]);
+  const fewer = comparisonRow({b: steady.map((x, i) => (i === 4 ? NaN : x)), windows: conf, k: 5});
+  assert.deepEqual([fewer.n, fewer.conditions.enoughWindows, fewer.meetsConfirmedConditions], [19, false, false]);
+  const none = comparisonRow({b: steady, windows: conf, k: 0});
+  assert.deepEqual([none.k, none.threshold, none.conditions, none.meetsConfirmedConditions, none.n], [null, null, null, null, 20]);
+  assert.throws(() => comparisonRow({b: steady, windows: conf, k: 6}), /number of nominees/);
+
+  // Reading 9 on 24 confirmation windows: r = (i mod 5) - 2 for window 50 + i, invalid for the nominee at windows
+  // 53 and 63 (22 valid). b is 1 at eight valid windows (51, 52, 55, 59, 65, 70, 72, 73), 0 at the invalid window
+  // 53, and higher elsewhere.
+  const r = conf.map((w, i) => ([3, 13].includes(i) ? NaN : (i % 5) - 2));
+  const bHand = conf.map((w, i) => ([1, 2, 5, 9, 15, 20, 22, 23].includes(i) ? 1 : i === 3 ? 0 : 2 + i / 10));
+  const d = descriptiveFigures({r, b: bHand, windows: conf});
+  // The halves are windows 50 to 61 and 62 to 73. First half: -2 -1 0 2 -2 -1 0 1 2 -2 -1 = -4 over 11 windows;
+  // second half: 0 2 -2 -1 0 1 2 -2 -1 0 1 = 0 over 11.
+  assert.deepEqual(d.halves, [{from: 50, to: 61, n: 11, mean: -4 / 11}, {from: 62, to: 73, n: 11, mean: 0}]);
+  // The lowest third is floor(22 / 3) = 7 windows. The eight windows with b = 1 tie; ties go to the earlier window,
+  // so 73 is left out. Window 53 has the smallest b of all but is not valid for the nominee: it is not counted.
+  // r there: -1 0 -2 2 -2 -2 0, mean -5 / 7.
+  assert.deepEqual(d.lowestThird, {n: 7, of: 22, windows: [51, 52, 55, 59, 65, 70, 72], mean: -5 / 7});
+  // Lags 1 to 4 against the pairs written out, and not floored: a negative value stays negative.
+  d.autocorrelation.forEach(({lag, value}) => assert.ok(Math.abs(value - autocorrelationByHand(r, lag)) < 1e-15, `lag ${lag}`));
+  assert.ok(d.autocorrelation.some(a => a.value < 0));
+  // With fewer than three valid windows the lowest third is empty, and a half without a valid window has no mean.
+  const two = descriptiveFigures({r: conf.map((w, i) => (i < 2 ? i : NaN)), b: bHand, windows: conf});
+  assert.deepEqual([two.lowestThird.n, two.lowestThird.windows, Number.isNaN(two.lowestThird.mean), two.halves[1].n, Number.isNaN(two.halves[1].mean)],
+    [0, [], true, 0, true]);
+  // A window valid for the nominee always has a b; one without is a misaligned input, refused.
+  assert.throws(() => descriptiveFigures({r, b: bHand.map((x, i) => (i === 0 ? NaN : x)), windows: conf}), /no comparison return/);
 });
 
 test('the cost hurdle on a hand-built market', () => {
@@ -918,41 +1062,56 @@ test('RANDOM-WALK CONTROL: on driftless markets the pipeline labels no nominee c
     assert.ok(results.pooled.eligible > 500, 'the searched settings do trade');
     for (const nominee of results.nominees) {
       assert.equal(nominee.confirmation.label, 'not confirmed', `seed ${seed}: ${nominee.id}`);
+      assert.equal(nominee.confirmation.buyAndHold.reading, 'no', `seed ${seed}: ${nominee.id}`);
       assert.ok(Object.values(REFERENCES).includes(nominee.exactCheck.reference) && nominee.exactCheck.windowsCompared >= 17);
       outcomes.push(`seed ${seed} ${nominee.id}: design mean ${nominee.design.mean.toFixed(2)}%, confirmation mean ${nominee.confirmation.mean.toFixed(2)}%, p ${nominee.confirmation.p.toFixed(3)}`);
     }
     // The best of 920 no-skill settings is not rare: its search-adjusted p-value is nowhere near small.
     assert.ok(results.pooled.searchAdjusted.p > 0.2, `seed ${seed}: pooled search-adjusted p ${results.pooled.searchAdjusted.p}`);
     // "Not confirmed" is bounded as the protocol bounds it, with the number of settings this run searched.
-    assert.ok(report.includes('no setting among the 920 searched was confirmed on these windows at these costs.'));
-    assert.ok(report.includes('It does not show a smaller positive mean is absent.'));
+    assert.ok(report.includes('no setting among the 920 searched was confirmed on these windows at these costs, which does not show that no rule could be.'));
+    assert.equal(report.includes('It does not show that a smaller positive mean is absent.'), results.nominees.length > 0, 'only beside a nominee not confirmed');
+    assert.equal(report.includes('- A confirmed nominee means only that this one setting'), false, 'that sentence is for a run with a confirmed nominee');
+    assert.equal(labelsCarryTheReading(report), 3 * results.nominees.length);
   }
   // The control is not vacuous: the search did nominate, and those nominees did not hold up.
   assert.ok(outcomes.length >= 5, outcomes.join('\n'));
 });
 
-test('the record carries the protocol\'s seven Readings word for word, further readings apart, and the report its limits', () => {
+test('the record carries the protocol\'s nine Readings word for word, further readings apart, and the report its limits', () => {
   const protocol = readFileSync(join(ROOT, 'research', 'PROTOCOL.md'), 'utf8');
   const joined = block => block.split('\n').map(line => line.trim()).filter(Boolean).join(' ');
-  // "### Readings" up to "## Measures": seven numbered items.
+  // "### Readings" up to "## Measures": nine numbered items (Amendment 2 rewrote the seventh, added the last two).
   const items = protocol.split('### Readings')[1].split('## Measures')[0].split(/\n(?=\d+\. )/).slice(1).map(item => joined(item.replace(/^\d+\. /, '')));
-  assert.equal(items.length, 7);
+  assert.equal(items.length, 9);
   assert.deepEqual([...READINGS], items);
+  assert.deepEqual(items.map(text => text.match(/^\*[^*]+\*/)[0]), ['*Warmup.*', '*Session end.*', '*Hold-through.*', '*BTC-led.*',
+    '*Long lookback.*', '*Neighbours*', '*Invalid windows.*', '*Comparison account.*', '*Descriptive figures.*']);
   assert.deepEqual(R.readings, {protocol: items, notInProtocol: [...FURTHER_READINGS]});
   assert.ok(FURTHER_READINGS.length > 0 && FURTHER_READINGS.every(text => !items.includes(text)));
-  // "What a result would and would not establish", with the one phrase the report rewords.
+  // A further reading the protocol now states itself is gone: Reading 7 says how an invalid window enters the
+  // statistics, so no further reading speaks of adjacency or of drawing a low-coverage window.
+  assert.ok(FURTHER_READINGS.every(text => !/adjacen|Reading 7 in the statistics/.test(text)));
+  // "What a result would and would not establish", word for word (Amendment 3: the protocol itself now says "not a
+  // demonstrated trading advantage", so the report quotes it without rewording any phrase).
   const limits = protocol.split('## What a result would and would not establish')[1].split('## Amendments')[0].trim().split(/\n\n/).map(joined);
-  const reworded = limits.map(text => text.replace(`not a trading ${'ed' + 'ge'}`, 'not a demonstrated trading advantage'));
-  assert.notDeepEqual(reworded, limits);
-  assert.deepEqual([...LIMITS], reworded);
-  // The "two limits no test on these windows can remove".
-  const two = protocol.split('Two limits no test on these windows can remove:')[1].split('## Always reported')[0].trim().split(/\n(?=- )/).map(item => joined(item.replace(/^- /, '')));
-  assert.deepEqual([...TEST_LIMITS], two);
-  assert.deepEqual(two.map(text => text.slice(0, 22)), ['**Rare large losses.**', '**Low power for slow r']);
+  assert.deepEqual([...LIMITS], limits);
+  assert.equal(LIMITS.length, 2);
+  assert.ok(LIMITS[0].includes('nothing more: not a demonstrated trading advantage, not executable fills, not future profit.'));
+  assert.doesNotMatch(limits.join(' '), RESERVED);
+  // Amendment 2: the sentence about "not confirmed" is conditional in the protocol, and so in the report's copy.
+  assert.ok(LIMITS[0].includes('If nothing is confirmed, that finding is bounded the same way') && !LIMITS[0].includes('"Not confirmed" is bounded'));
+  // "Limits that no test on these windows can remove:", three items, up to the power table's heading.
+  const listed = protocol.split('Limits that no test on these windows can remove:')[1].split('**How often a real mean is found.**')[0].trim()
+    .split(/\n(?=- )/).map(item => joined(item.replace(/^- /, '')));
+  assert.deepEqual([...TEST_LIMITS], listed);
+  assert.deepEqual(listed.map(text => text.slice(0, text.indexOf('.**') + 3)), ['**Rare large losses.**', '**Regimes.**', '**Low power.**']);
 });
 
 test('RESULTS.md: every required section in order, the dry-run banner first, and the wording rules', () => {
   const report = A.report, lines = report.split('\n');
+  const protocolText = readFileSync(join(ROOT, 'research', 'PROTOCOL.md'), 'utf8');
+  const joinedLines = block => block.split('\n').map(line => line.trim()).filter(Boolean).join(' ');
   // The first line says the run did NOT use the complete exchange store; then every other banner line, then the title.
   assert.equal(lines[0], `> **${R.banner[0]}**`);
   assert.match(lines[0], /^> \*\*DRY RUN: this run did NOT use the complete exchange store\./);
@@ -974,11 +1133,22 @@ test('RESULTS.md: every required section in order, the dry-run banner first, and
   assert.ok(status.includes('complete exchange store: no') && status.includes('7, each with its reason under "Deviations"'));
   // The nominees with their labels in plain words.
   const nominees = section('Nominees and their labels');
-  for (const {id, confirmation: c} of R.nominees) assert.ok(nominees.includes(`- **${id}** (`) && nominees.includes(`**${c.label.toUpperCase()}**`));
+  for (const {id, confirmation: c} of R.nominees) {
+    assert.ok(nominees.includes(`- **${id}** (`) && nominees.includes(`): **${labelWithReading(c)}**. Measured: `), id);
+    assert.ok(nominees.includes(`| \`${id}\` | ${labelWithReading(c)} | ${c.n} | `), id);
+  }
   assert.ok(nominees.includes('rerun with feeBps 10 its mean return stayed above 0'));
   assert.ok(nominees.includes('on these windows at these costs this setting was not confirmed, because its mean return is not above 0, and its confirmation p-value is not below 0.0125'));
-  assert.ok(nominees.includes('It does not show a smaller positive mean is absent.'));
+  assert.ok(nominees.includes('; its return is more than a share of buy-and-hold: over 9 windows the intercept of r on b is '));
+  assert.ok(nominees.includes('; its return cannot be told apart from holding the fraction '));
+  assert.ok(nominees.includes('It does not show that a smaller positive mean is absent.'));
   assert.equal(nominees.includes('no setting among'), false, 'that sentence is for a run in which nothing was confirmed');
+  // The comparison account's own row, once, with this run's k.
+  assert.ok(nominees.includes(`The comparison account's own row (did simply holding pass?). Measured: mean return `) &&
+    nominees.includes('With k = 4: at least 8 valid windows: yes;') && nominees.includes('the conditions of "confirmed at default costs".'));
+  // The buy-and-hold reading stands beside every label the report prints: three times per nominee (the list, the
+  // table, its own section), and nowhere a label without it.
+  assert.equal(labelsCarryTheReading(report), 3 * R.nominees.length);
   // The default setting, the per-family table and each nominee at the three cost levels.
   assert.ok(section('The default setting on all windows').includes('`P-h7-l7-b10-s0` (seven-minute horizon, seven lookback, 10 bps buffer, no stop) ran on 17 of 20 windows'));
   const families = section('Per family');
@@ -993,9 +1163,32 @@ test('RESULTS.md: every required section in order, the dry-run banner first, and
   assert.equal(each.split('| feeBps 40 | 9 |').length - 1, 4);
   // A resample share of 0 among this run's 300 resamples is "below 1 in 300", never "below 1 in 10,000".
   assert.ok(R.nominees.some(n => n.confirmation.fee10.pResample === 0) && each.includes(' | < 0.004 | ') && !each.includes('< 0.0001 | < 0.0001'));
-  for (const words of ['Reported alongside, not pass/fail', 'return r regressed on the comparison account\'s return b', 'Direction sign test, two-sided',
-    'Worst window', 'Skewness', 'Lag-1 autocorrelation', 'average fees per window', 'p (Student t)', 'p (resample)'])
-    assert.ok(each.includes(words), words);
+  for (const words of ['Worst window', 'Skewness', 'Lag-1 autocorrelation', 'p (Student t)', 'p (resample)']) assert.ok(each.includes(words), words);
+  // Each nominee's label with the reading beside it, how the reading was reached, and "Reported alongside, not
+  // pass/fail" with the protocol's list in the protocol's order.
+  const alongside = protocolText.split('Reported alongside, not pass/fail:')[1].split('## What the tests can and cannot do')[0];
+  const order = ['comparison account\'s own returns', 'intercept and slope with their standard errors', 'share of windows with',
+    'worst window', 'skewness of', 'autocorrelation at lags 1', 'mean of', 'in each half of the confirmation set', 'third of windows in which',
+    'average fills and fees per window', 'two-sided direction sign test', 'rerun at'];
+  const inOrder = (text, phrases) => phrases.reduce((from, phrase) => {
+    const at = text.indexOf(phrase, from);
+    assert.ok(at >= from, `"${phrase}" is not in its place`);
+    return at + phrase.length;
+  }, 0);
+  inOrder(joinedLines(alongside), order);
+  for (const {id, confirmation: c} of R.nominees) {
+    const from = each.indexOf(`### ${id}\n`), next = each.indexOf('\n### ', from + 1), own = each.slice(from, next === -1 ? undefined : next);
+    const h = c.buyAndHold, d = c.descriptive;
+    assert.ok(own.includes(`Label: **${labelWithReading(c)}**. Measured: `), id);
+    assert.ok(own.includes(`More than a share of buy-and-hold: **${h.reading}**. Measured: r = intercept + slope x b fitted over 9 windows: intercept `) &&
+      own.includes(`the reading's p-value, the larger of the two, ${pValue(h.p)}.`), id);
+    const reported = own.slice(own.indexOf('Reported alongside, not pass/fail'));
+    inOrder(reported, ['(1) the comparison account\'s own returns b', '(2) the intercept', 'and slope', 'standard error', '(3) the share of windows with r above 0',
+      '(4) the worst window', '(5) the skewness of r', 'autocorrelation at lags 1 to 4: lag 1', 'lag 2', 'lag 3', 'lag 4',
+      '(6) the mean of r in windows 10 to 14', 'in windows 15 to 19', 'valid windows in which b was lowest', '(7) average fills per window',
+      'average fees per window', '(8) the app\'s two-sided direction sign test', '(9) the rerun at feeBps 40']);
+    assert.ok(reported.includes(`over the 3 of 9 valid windows in which b was lowest (windows ${d.lowestThird.windows.join(', ')}): `), id);
+  }
   // The engine check and its references, the cost hurdle, coverage with the invalid windows, and no receipts here.
   const engine = section('Engine check');
   for (const {id, family, exactCheck: e} of R.nominees)
@@ -1008,12 +1201,19 @@ test('RESULTS.md: every required section in order, the dry-run banner first, and
   // The Readings, the further ones flagged; the deviations with reasons; the limits.
   const readings = section('Readings');
   READINGS.forEach((text, i) => assert.ok(readings.includes(`\n${i + 1}. ${text}\n`)));
-  assert.ok(readings.indexOf('**They are not in the protocol**') > readings.indexOf(`7. ${READINGS[6]}`));
+  assert.ok(readings.indexOf('**They are not in the protocol**') > readings.indexOf(`9. ${READINGS[8]}`));
   for (const text of FURTHER_READINGS) assert.ok(readings.indexOf(`- ${text}`) > readings.indexOf('**They are not in the protocol**'));
   const deviations = section('Deviations');
   R.deviations.forEach((d, i) => assert.ok(deviations.includes(`\n${i + 1}. **${d.option}**: `) && deviations.includes(`Reason: ${d.reason}`), d.option));
   const limits = section('What this result would and would not establish');
   for (const text of [...LIMITS, ...TEST_LIMITS]) assert.ok(limits.includes(`- ${text}\n`));
+  // The protocol's limits refer to its measured tables ("measured above", "the table below"): the report says where they are.
+  assert.ok(limits.includes('Limits that no test on these windows can remove (`research/PROTOCOL.md`, "What the tests can and cannot do"; ') &&
+    limits.indexOf(`- ${TEST_LIMITS[2]}`) < limits.indexOf(`- ${LIMITS[0]}`));
+  // Amendment 3: the protocol's limits are quoted word for word, so nothing is flagged as reworded, and the opening
+  // paragraph presents every unmeasured sentence as fixed text of the protocol without an exception.
+  assert.ok(LIMITS[0].includes('not a demonstrated trading advantage') && !/reworded|not word for word/.test(report));
+  assert.ok(report.split('## ')[0].includes('all other text is fixed by `research/PROTOCOL.md`.\n'));
 
   // Wording. Every number the run produced is labelled Measured: outside the Readings and the limits, a line of
   // prose that holds a digit says Measured or is fixed text of the protocol (headings, the legend of a table),
@@ -1046,7 +1246,21 @@ test('RESULTS.md: every required section in order, the dry-run banner first, and
   assert.equal(empty.split('\n')[0], '# Exploration results', 'without a banner the title is the first line');
   assert.deepEqual(empty.split('\n').filter(line => line.startsWith('## ')).map(line => line.slice(3)), [...SECTIONS]);
   assert.ok(empty.includes('## Deviations\n\nNone.\n') && empty.includes('Measured: no nominee.') && empty.includes('Deviations from the protocol. Measured: none.'));
-  assert.ok(empty.includes('no setting among the 920 searched was confirmed on these windows at these costs.'));
+  assert.ok(empty.includes('no setting among the 920 searched was confirmed on these windows at these costs, which does not show that no rule could be.'));
+  assert.equal(empty.includes('"Not confirmed" is bounded'), false, 'with no nominee no setting carries that label');
+
+  // Amendment 2: the sentence about "not confirmed" is conditional. Every nominee confirmed: it is not printed,
+  // nor the one about the whole search. None confirmed: the one about confirmed nominees is not printed.
+  const relabel = label => renderResults({...R, nominees: R.nominees.map(n => ({...n, confirmation: {...n.confirmation, label}}))});
+  const allConfirmed = relabel('confirmed at default costs'), noneConfirmed = relabel('not confirmed');
+  assert.deepEqual(['"Not confirmed" is bounded', 'no setting among', '- A confirmed nominee means only that this one setting'].map(text => allConfirmed.includes(text)), [false, false, true]);
+  assert.deepEqual(['"Not confirmed" is bounded', 'no setting among', '- A confirmed nominee means only that this one setting'].map(text => noneConfirmed.includes(text)), [true, true, false]);
+  for (const text of [allConfirmed, noneConfirmed]) assert.equal(labelsCarryTheReading(text), 3 * R.nominees.length);
+  // A label is never printed without its reading: a record without it is refused, not printed half.
+  const unread = {...R, nominees: R.nominees.map(n => ({...n, confirmation: {...n.confirmation, buyAndHold: undefined}}))};
+  assert.throws(() => renderResults(unread), /only with its buy-and-hold reading/);
+  assert.throws(() => summaryText(unread), /only with its buy-and-hold reading/);
+  assert.equal(labelWithReading({label: 'not confirmed', buyAndHold: {reading: 'no'}}), `NOT CONFIRMED; ${READING_WORDS}: no`);
   assert.ok(empty.includes('| all | 920 | 0 | ') && empty.includes('| n/a | none | n/a | n/a | n/a | n/a |'));
 });
 
@@ -1149,23 +1363,29 @@ test('the modules that ran are identified: hashes, state against the commit, and
 });
 
 // A candle store in the on-disk format of research/dataset.mjs (what research/fetch-candles.mjs writes), filled
-// from a synthetic market or left without rows: one .f64 file and one receipts file per asset and UTC month of
-// the bucket start, every month of the exploration range, each bound in the manifest. `source` is the label a
-// fetch from the exchange carries unless a test says otherwise; `skip` leaves months out, `partial` cuts them short.
-function writeStore(dir, market, {source = SOURCE, skip = () => false, partial = () => false} = {}) {
+// from a synthetic market: one .f64 file and one receipts file per asset and UTC month of the bucket start, every
+// month of the exploration range, each bound in the manifest. A month the market has no row for gets one row, its
+// first minute at a price of 100 (Amendment 2: "A month that holds no row for an asset is not complete"), unless
+// `empty` says to leave it without rows. `source` is the label a fetch from the exchange carries and `receiptUrl` the
+// request a receipt names (by default the exchange's candles for that asset), unless a test says otherwise; `skip`
+// leaves months out, `partial` cuts them short.
+const exchangeUrl = (asset, month) => `${EXCHANGE_ORIGIN}/products/${asset}-USD/candles?granularity=60&start=${month}-01T00%3A00%3A00.000Z`;
+function writeStore(dir, market, {source = SOURCE, skip = () => false, partial = () => false, empty = () => false, receiptUrl = exchangeUrl} = {}) {
   const assets = {};
   for (const asset of ASSETS) {
     const {time, close} = market?.[asset] ?? {time: [], close: []}, months = new Map(explorationMonths().map(month => [month, []]));
-    time.forEach((t, i) => months.get(monthKey(t - MINUTE)).push(i));
+    time.forEach((t, i) => months.get(monthKey(t - MINUTE)).push([t, close[i]]));
     assets[asset] = {months: {}};
     for (const [month, rows] of months) {
       if (skip(asset, month)) continue;
-      const bytes = Buffer.alloc(rows.length * 48), files = monthPaths(dir, asset, month), [start, end] = monthRange(month);
-      rows.forEach((i, at) => [time[i], close[i], close[i], close[i], close[i], 1].forEach((value, k) => bytes.writeDoubleLE(value, at * 48 + k * 8)));
-      const receipts = Buffer.from(`${JSON.stringify({url: 'synthetic', receivedAt: 0, httpDate: null, sha256: sha256Hex(bytes), rowCount: rows.length, attempts: 1})}\n`);
+      const files = monthPaths(dir, asset, month), [start, end] = monthRange(month);
+      if (!rows.length && !empty(asset, month)) rows.push([start + MINUTE, 100]);
+      const bytes = Buffer.alloc(rows.length * 48);
+      rows.forEach(([t, c], at) => [t, c, c, c, c, 1].forEach((value, k) => bytes.writeDoubleLE(value, at * 48 + k * 8)));
+      const receipts = Buffer.from(`${JSON.stringify({url: receiptUrl(asset, month), receivedAt: 0, httpDate: null, sha256: sha256Hex(bytes), rowCount: rows.length, attempts: 1})}\n`);
       for (const [path, content] of [[files.candles, bytes], [files.receipts, receipts]]) { mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, content); }
       const to = Math.min(end, RESERVED_FROM) - (partial(asset, month) ? DAY : 0);
-      assets[asset].months[month] = {rows: rows.length, firstClose: rows.length ? time[rows[0]] : null, lastClose: rows.length ? time[rows.at(-1)] : null,
+      assets[asset].months[month] = {rows: rows.length, firstClose: rows.length ? rows[0][0] : null, lastClose: rows.length ? rows.at(-1)[0] : null,
         sha256: sha256Hex(bytes), requests: 1, receipts: 1, receiptsSha256: sha256Hex(receipts), emptyResponses: rows.length ? 0 : 1, lastBucketPresent: false,
         fetchedAt: '2026-01-01T00:00:00.000Z', complete: true, from: new Date(Math.max(start, EXPLORATION_FROM)).toISOString(), to: new Date(to).toISOString(), duplicateRows: 0};
     }
@@ -1174,17 +1394,18 @@ function writeStore(dir, market, {source = SOURCE, skip = () => false, partial =
   return dir;
 }
 
-test('the store is checked before anything else: an incomplete or non-exchange store is refused with what is missing', async () => {
-  // Stores without rows: what is checked is the manifest, month by month, and nothing is simulated.
+test('the store is checked before anything else: an incomplete, empty or non-exchange store is refused with what is wrong', async () => {
+  // Stores of one row a month: what is checked is the manifest and the receipts, month by month, and nothing is simulated.
   const complete = writeStore(scratch()), other = writeStore(scratch(), null, {source: 'Loopback test server: synthetic candles, not market data'});
   const short = writeStore(scratch(), null, {skip: (asset, month) => month >= '2020-07' && (asset === 'LINK' || month >= '2021-01'), partial: (asset, month) => asset === 'BTC' && month === '2020-03'});
   assert.deepEqual([storeCompleteness(complete), storeCompleteness(other).sourceIsExchange, storeCompleteness(short).problems.length],
     [{complete: true, source: SOURCE, sourceIsExchange: true, problems: []}, false, 1 + 57 + 63]);
+  assert.deepEqual(receiptsFromExchange(complete), {receipts: 138, fromExchange: 138, elsewhere: []});
   const run = (data, more = {}) => runStudy({data, out: null, workers: 0, ...more});
   // 6 of 69 months for LINK and 12 for BTC, one of them fetched for part of its range: refused, with the count and
   // the first problems by name (the first review's F1: such a store ran and the record said "Deviations: none").
   await assert.rejects(run(short), error => {
-    assert.match(error.message, /^The study runs only on the complete exchange store \(research\/PROTOCOL\.md, Data boundary\)\. This store is not it: 121 of the 138 asset-months from 2020-01 to 2025-09 are missing, partial or do not verify\./);
+    assert.match(error.message, /^The study runs only on the complete exchange store \(research\/PROTOCOL\.md, Data boundary\)\. This store is not it: 121 of the 138 asset-months from 2020-01 to 2025-09 are missing, partial, empty or do not verify\./);
     assert.match(error.message, /BTC 2020-03: stored for 2020-03-01T00:00:00\.000Z to 2020-03-31T00:00:00\.000Z, which does not cover the whole month/);
     assert.match(error.message, /\n  BTC 2021-01: missing: the manifest has no entry for this month\n[^]*\n  and 113 more\nFetch what is missing with research\/fetch-candles\.mjs, or pass --allow-incomplete-store/);
     assert.equal(error.message.split('\n').length, 11, 'one line for the store, eight problems by name, how many more, and what to do');
@@ -1192,6 +1413,50 @@ test('the store is checked before anything else: an incomplete or non-exchange s
   });
   // A store whose source is not the exchange is refused although every month is there (F3).
   await assert.rejects(run(other), /This store is not it: its source is "Loopback test server: synthetic candles, not market data", not the exchange \("Coinbase Exchange public completed one-minute candles/);
+
+  // Amendment 2: "A month that holds no row for an asset is not complete." A verifier's store with 66 of 69 months
+  // empty ran as a complete store with "Deviations: none". Here every month is present, bound and labelled as the
+  // exchange's, and 66 of them hold no row for either asset: 132 asset-months are not complete.
+  const hollow = writeStore(scratch(), null, {empty: (asset, month) => month >= '2020-04'});
+  const hollowed = storeCompleteness(hollow);
+  assert.deepEqual([hollowed.complete, hollowed.sourceIsExchange, hollowed.problems.length], [false, true, 132]);
+  assert.deepEqual(hollowed.problems[0], {asset: 'BTC', month: '2020-04', problem: 'holds no row: a month without a single candle is not complete'});
+  await assert.rejects(run(hollow), /This store is not it: 132 of the 138 asset-months from 2020-01 to 2025-09 are missing, partial, empty or do not verify\.\n  BTC 2020-04: holds no row/);
+  // One empty month is enough.
+  const one = writeStore(scratch(), null, {empty: (asset, month) => asset === 'LINK' && month === '2023-05'});
+  assert.deepEqual(storeCompleteness(one).problems, [{asset: 'LINK', month: '2023-05', problem: 'holds no row: a month without a single candle is not complete'}]);
+  await assert.rejects(run(one), /1 of the 138 asset-months/);
+
+  // Amendment 2: "fetched from the exchange" is read from the receipts as well as the label. A verifier edited the
+  // source label of a store whose every receipt named another host, and it passed. Here the label is the exchange's
+  // and every month verifies, so storeCompleteness alone passes it; the receipts do not, and the study refuses it.
+  const relabelled = writeStore(scratch(), null, {receiptUrl: (asset, month) => `http://127.0.0.1:9/products/${asset}-USD/candles?start=${month}`});
+  assert.deepEqual(storeCompleteness(relabelled), {complete: true, source: SOURCE, sourceIsExchange: true, problems: []});
+  const foreign = receiptsFromExchange(relabelled);
+  assert.deepEqual([foreign.receipts, foreign.fromExchange, foreign.elsewhere.length, foreign.elsewhere[0]],
+    [138, 0, 138, {asset: 'BTC', month: '2020-01', receipts: 1, notFromExchange: 1, example: 'http://127.0.0.1:9'}]);
+  await assert.rejects(run(relabelled), /This store is not it: 138 of its asset-months hold receipts of requests that did not go to the exchange's candles at https:\/\/api\.exchange\.coinbase\.com \(138 receipts; the first: BTC 2020-01, http:\/\/127\.0\.0\.1:9\)\./);
+  // Each way a receipt can fail to name the exchange's candles for its asset, in one month each; the rest pass.
+  const odd = {'2020-02': 'https://api.exchange.coinbase.com.example.org/products/BTC-USD/candles', '2020-03': 'https://api.exchange.coinbase.com/products/LINK-USD/candles',
+    '2020-04': 'http://api.exchange.coinbase.com/products/BTC-USD/candles', '2020-05': 'https://api.exchange.coinbase.com:8443/products/BTC-USD/candles',
+    '2020-06': 'https://someone@api.exchange.coinbase.com/products/BTC-USD/candles', '2020-07': 'synthetic', '2020-08': 'synthetic:BTC:2020-08'};
+  const mixed = writeStore(scratch(), null, {receiptUrl: (asset, month) => (asset === 'BTC' && odd[month]) || exchangeUrl(asset, month)});
+  assert.deepEqual(receiptsFromExchange(mixed).elsewhere.map(e => [e.month, e.example]), [
+    ['2020-02', 'https://api.exchange.coinbase.com.example.org'], ['2020-03', 'https://api.exchange.coinbase.com/products/LINK-USD/candles'],
+    ['2020-04', 'http://api.exchange.coinbase.com'], ['2020-05', 'https://api.exchange.coinbase.com:8443'],
+    ['2020-06', 'https://api.exchange.coinbase.com with a user name in the URL'], ['2020-07', 'not a URL'], ['2020-08', 'synthetic: (no origin)']]);
+  // A receipts line that is not a receipt counts against the month too; the file is rebound in the manifest so the
+  // month still verifies.
+  const lines = monthPaths(mixed, 'LINK', '2024-01').receipts, manifest = JSON.parse(readFileSync(manifestPath(mixed), 'utf8'));
+  writeFileSync(lines, `${readFileSync(lines, 'utf8')}not json\n`);
+  Object.assign(manifest.assets.LINK.months['2024-01'], {receipts: 2, requests: 2, receiptsSha256: sha256Hex(readFileSync(lines))});
+  writeFileSync(manifestPath(mixed), JSON.stringify(manifest));
+  assert.deepEqual([storeCompleteness(mixed).complete, receiptsFromExchange(mixed).elsewhere.at(-1)],
+    [true, {asset: 'LINK', month: '2024-01', receipts: 2, notFromExchange: 1, example: 'not a receipt'}]);
+  assert.deepEqual([receiptsFromExchange(mixed).receipts, receiptsFromExchange(mixed).fromExchange], [139, 131]);
+  // The origin compared is the fetcher's own.
+  assert.equal(EXCHANGE_ORIGIN, COINBASE_URL);
+
   // No store at all, and options that are not an explicit permission, change nothing.
   await assert.rejects(run(scratch()), /no manifest; fetch with research\/fetch-candles\.mjs first/);
   await assert.rejects(run(short, {overwrite: true, allowUncommitted: true}), /The study runs only on the complete exchange store/);
@@ -1231,8 +1496,9 @@ test('the command line on a complete store: one command writes exploration.json 
   assert.equal(existsSync(join(nowhere, 'research')), false);
 
   // A working directory holding .research-data: a store with every month of 2020-01 to 2025-09 for both assets,
-  // labelled as the exchange's, of which the first 56 days hold synthetic prices and the rest hold no rows (a
-  // complete store by its manifest; windows 0 and 1 are valid, the other 72 are below the coverage floor).
+  // labelled as the exchange's and every receipt naming it, of which the first 56 days hold synthetic prices and
+  // every later month one row (a complete store by its manifest and receipts; windows 0 and 1 are valid, the other
+  // 72 are below the coverage floor).
   const cwd = scratch(), few = {missing: 0.004, gapRate: 0.0005, longGapRate: 0};
   const store = writeStore(join(cwd, '.research-data'), syntheticMarket({seed: 9, start: EXPLORATION_FROM + MINUTE, minutes: 56 * 1440 - 1, BTC: few, LINK: few}));
   const done = run(cwd);   // no flag at all: the protocol's own run
@@ -1251,13 +1517,15 @@ test('the command line on a complete store: one command writes exploration.json 
   assert.doesNotMatch(`${done.stdout}${report}`, RESERVED);
   // The data: the manifest's own source, the completeness check, the manifest hash and the receipts on disk.
   assert.deepEqual([results.data.source, results.data.kind, results.data.completeExchangeStore, results.data.completeness],
-    [SOURCE, 'candle store (research/fetch-candles.mjs)', true, {complete: true, sourceIsExchange: true, problems: []}]);
+    [SOURCE, 'candle store (research/fetch-candles.mjs)', true, {complete: true, sourceIsExchange: true,
+      receiptsFromExchange: {receipts: 138, fromExchange: 138, elsewhere: []}, fromExchange: true, problems: []}]);
+  assert.ok(report.includes('complete exchange store: yes; every month of both assets present, whole and holding rows: yes; receipts naming the exchange: 138 of 138; '));
   assert.equal(results.data.manifestSha256, sha256Hex(readFileSync(manifestPath(store))));
   assert.deepEqual(Object.keys(results.data.manifest.assets.BTC.months), explorationMonths());
   assert.deepEqual([results.data.receipts.BTC.files, results.data.receipts.BTC.receipts, results.data.receipts.LINK.files, Object.keys(results.data.receipts.LINK.sha256).length], [69, 69, 69, 69]);
   assert.equal(results.data.receipts.BTC.sha256['2020-02'], sha256Hex(readFileSync(monthPaths(store, 'BTC', '2020-02').receipts)));
   assert.ok(report.includes('receipts, one per stored exchange response: BTC 69 receipts in 69 files, LINK 69 receipts in 69 files. Months with an exchange answer that ' +
-    'held no row: BTC 67 (2020-03, 2020-04, 2020-05, 2020-06, ...); LINK 67 (2020-03, 2020-04, 2020-05, 2020-06, ...). Months whose last wanted minute did not come back: BTC 69 (2020-01, '));
+    'held no row: BTC none; LINK none. Months whose last wanted minute did not come back: BTC 69 (2020-01, '));
   assert.ok(report.includes(`| 2020-02 | ${results.data.manifest.assets.BTC.months['2020-02'].rows.toLocaleString('en-US')} | 1 | \`${results.data.manifest.assets.BTC.months['2020-02'].sha256.slice(0, 16)}\` | ` +
     `\`${results.data.receipts.BTC.sha256['2020-02'].slice(0, 16)}\` | `));
   assert.equal(report.split('\n').filter(line => /^\| 20\d\d-\d\d \| /.test(line)).length, 69);
@@ -1282,7 +1550,11 @@ test('the command line on a complete store: one command writes exploration.json 
   assert.deepEqual(FAMILIES.map(f => [results.families[f].eligible, results.families[f].best, results.families[f].searchAdjusted.p, results.families[f].nomination.nominee]),
     Array(5).fill([0, null, null, null]));
   assert.deepEqual([results.nominees, results.pooled.eligible], [[], 0]);
-  assert.ok(report.includes('Measured: no nominee.') && report.includes('no setting among the 13,200 searched was confirmed on these windows at these costs.'));
+  assert.ok(report.includes('Measured: no nominee.') && report.includes('no setting among the 13,200 searched was confirmed on these windows at these costs, which does not show that no rule could be.'));
+  // With no nominee the comparison account's own row has no k and no verdict; its two valid windows are confirmation
+  // windows of none (all 24 are below the floor here).
+  assert.deepEqual([results.comparison.k, results.comparison.n, results.comparison.conditions, results.comparison.perWindow.length], [null, 0, null, 24]);
+  assert.ok(report.includes('with no nominee there is no k, so no verdict.') && done.stdout.includes('(no nominee, so no k and no verdict)'));
   assert.deepEqual([results.defaultSetting.n, results.defaultSetting.perWindow.length, results.defaultSetting.perWindow[0].invalid], [1, 74, 'insufficient warmup']);
   assert.equal(results.costHurdle.windows, 2);
 
@@ -1308,7 +1580,7 @@ test('the command line refuses an incomplete store and uncommitted code; each ex
   const run = (...args) => spawnSync(process.execPath, [study, '--workers', '0', ...args], {encoding: 'utf8', cwd: dir});
   const target = name => ['--out', join(dir, name), '--report', join(dir, name, 'RESULTS.md')];
   const read = name => [JSON.parse(readFileSync(join(dir, name, 'exploration.json'), 'utf8')), readFileSync(join(dir, name, 'RESULTS.md'), 'utf8')];
-  // Stores without rows: every run below is a matter of the refusals, not of prices.
+  // Stores of one row a month: every run below is a matter of the refusals, not of prices.
   const complete = writeStore(join(dir, 'complete'));
   const short = writeStore(join(dir, 'short'), null, {skip: (asset, month) => month >= '2025-08'});
   const other = writeStore(join(dir, 'other'), null, {source: 'synthetic test store'});
@@ -1318,16 +1590,20 @@ test('the command line refuses an incomplete store and uncommitted code; each ex
   let refused = run('--data', short, ...target('a'));
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /Study failed: The study runs only on the complete exchange store .*4 of the 138 asset-months.*\n  BTC 2025-08: missing: the manifest has no entry for this month\n  BTC 2025-09: missing[^]*\n  LINK 2025-09: missing/);
+  const elsewhere = writeStore(join(dir, 'elsewhere'), null, {receiptUrl: () => 'http://127.0.0.1:9/products/BTC-USD/candles'});
+  refused = run('--data', elsewhere, ...target('h'));
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /This store is not it: 138 of its asset-months hold receipts of requests that did not go to the exchange's candles/);
   assert.equal(existsSync(join(dir, 'a')), false);
   let allowed = run('--data', short, ...target('a'), '--allow-incomplete-store');
   assert.equal(allowed.status, 0, allowed.stderr);
   let [results, report] = read('a');
   const first = 'NOT A PROTOCOL RUN: this run did NOT use the complete exchange store (--allow-incomplete-store): 4 of the 138 asset-months from 2020-01 to 2025-09 ' +
-    'are missing, partial or do not verify. Its numbers are not results of research/PROTOCOL.md.';
+    'are missing, partial, empty or do not verify. Its numbers are not results of research/PROTOCOL.md.';
   assert.deepEqual([allowed.stdout.split('\n')[0], report.split('\n')[0], results.banner], [first, `> **${first}**`, [first]]);
   assert.deepEqual(results.deviations.map(d => d.option), ['allowIncompleteStore', 'data', 'out', 'report', 'workers']);
   assert.deepEqual({...results.deviations[0], reason: null}, {option: 'allowIncompleteStore', value: true, default: false, reason: null, storeSource: SOURCE, sourceIsExchange: true,
-    problems: ['BTC', 'LINK'].flatMap(asset => ['2025-08', '2025-09'].map(month => ({asset, month, problem: 'missing: the manifest has no entry for this month'})))});
+    receiptsElsewhere: [], problems: ['BTC', 'LINK'].flatMap(asset => ['2025-08', '2025-09'].map(month => ({asset, month, problem: 'missing: the manifest has no entry for this month'})))});
   assert.match(results.deviations[0].reason, /^The caller passed --allow-incomplete-store\. The protocol runs only on the complete exchange store, and this store is not it: 4 of the 138/);
   assert.deepEqual([results.data.completeExchangeStore, results.data.completeness.complete, results.data.completeness.problems.length], [false, false, 4]);
   assert.ok(report.includes('1. **allowIncompleteStore**: `true` where the protocol\'s run has `false`. Reason: The caller passed --allow-incomplete-store.'));

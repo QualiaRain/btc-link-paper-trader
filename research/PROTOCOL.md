@@ -1,11 +1,12 @@
 # Exploration protocol: can any setting of this rule make money after costs?
 
-> **Status: FIXED before any exploration data was retrieved; amended twice, also before any data.** The first
-> version is commit `5a82208` (2026-11-18). Amendment 1 (commit `6c9c9f2`) and Amendment 2, both 2026-11-19,
-> correct defects that independent verifiers found; every change is listed with its reason under "Amendments" at
-> the end. At each of these commits the only market data in the working tree is the bundled 30-hour sample: no
-> exploration candle has been fetched, so no rule in this file was written or changed with knowledge of the data
-> it will be applied to.
+> **Status: FIXED before any exploration data was retrieved; amended three times, also before any data.** The
+> first version is commit `5a82208` (2026-11-18). Amendment 1 (commit `6c9c9f2`) and Amendment 2 (commit `f0e26e8`)
+> are both 2026-11-19; Amendment 2's two tables were filled from the measurement at commit `69f274c` (2026-12-06).
+> These amendments and Amendment 3, 2026-12-06, correct defects that independent verifiers found; every change is
+> listed with its reason under "Amendments" at the end. At each of these commits, and when Amendment 3 was written,
+> the only market data in the working tree is the bundled 30-hour sample: no exploration candle has been fetched, so
+> no rule in this file was written or changed with knowledge of the data it will be applied to.
 > Authorization level: agent proposal (Claude Code), written in answer to J's request "make me money". This is
 > **exploration, not evidence**. It can nominate a candidate for a pre-registered held-out test; it cannot
 > establish that any rule makes money, and nothing here is frozen as an evaluation contract.
@@ -208,32 +209,93 @@ Every figure in this section describes the tests, not a rule and not a market. T
 below are written from that file by the same command, and a test fails if they differ from it.
 
 **How often each test passes when there is nothing to find.** In every row but the last, every true mean (for the
-last column, every true intercept) is exactly zero. A cell near its column's level, 5% for the two search columns
+last column, every true intercept) is exactly zero. A cell near its column's level, 5% for the four search columns
 and 1% for the other two, means the test is as strict as it claims. A lower cell means it is stricter than that. A
 higher cell means it passes that many times too often.
 
 <!-- calibration:sizes:start -->
-(not yet measured: `node research/calibration.mjs --write` fills this table)
+| Simulated window returns | Search, family P, H or R (3,360 settings) | Search, family X (2,400 settings) | Search, family L (720 settings) | Search, all families pooled (13,200 settings) | Confirmation (24 windows) | Buy-and-hold reading (24 windows) |
+|---|--:|--:|--:|--:|--:|--:|
+| Level the test claims | 5% | 5% | 5% | 5% | 1% | 1% |
+| Independent, bell-shaped | 3.8 ± 0.4 | 4.1 ± 0.4 | 3.8 ± 0.4 | 3.5 ± 0.6 | 0.58 ± 0.05 | 0.86 ± 0.07 |
+| Independent, left-skewed (skewness -0.95) | 2.6 ± 0.4 | 2.9 ± 0.4 | 4.0 ± 0.4 | 2.6 ± 0.6 | 1.23 ± 0.08 | 1.51 ± 0.09 |
+| Independent, left-skewed (skewness -1.75) | 2.8 ± 0.4 | 2.6 ± 0.4 | 3.5 ± 0.4 | 1.8 ± 0.5 | 1.59 ± 0.09 | 1.94 ± 0.10 |
+| Independent, right-skewed (skewness +0.95) | 2.4 ± 0.3 | 2.5 ± 0.4 | 3.4 ± 0.4 | 1.6 ± 0.4 | 0.34 ± 0.04 | 0.40 ± 0.04 |
+| Independent, half the windows without a trade | 0.2 ± 0.1 | 0.3 ± 0.1 | 1.7 ± 0.3 | 0.1 ± 0.1 | 0.60 ± 0.05 | 0.69 ± 0.06 |
+| In runs (lag-1 autocorrelation 0.2), bell-shaped | 15.4 ± 0.8 | 15.0 ± 0.8 | 12.2 ± 0.7 | 17.5 ± 1.3 | 1.47 ± 0.08 | 1.75 ± 0.09 |
+| In runs (0.2), left-skewed (-0.95) | 15.3 ± 0.8 | 14.5 ± 0.8 | 11.7 ± 0.7 | 18.4 ± 1.4 | 2.15 ± 0.10 | 2.71 ± 0.11 |
+| In runs (0.2), left-skewed (-1.75) | 14.1 ± 0.8 | 13.9 ± 0.8 | 11.8 ± 0.7 | 13.4 ± 1.2 | 2.80 ± 0.12 | 3.29 ± 0.13 |
+| Regimes (lag-1 autocorrelation 0.2), stretches of 4 windows on average | 35.6 ± 1.1 | 31.1 ± 1.0 | 22.9 ± 0.9 | 54.0 ± 1.8 | 2.45 ± 0.11 | 2.73 ± 0.12 |
+| Regimes (0.2), stretches of 8 windows on average | 78.8 ± 0.9 | 72.5 ± 1.0 | 51.3 ± 1.1 | 95.0 ± 0.8 | 4.91 ± 0.15 | 4.75 ± 0.15 |
+| A rising market (bell-shaped, no timing value, 40% invested) | – | – | – | – | 19.45 ± 0.28 | 1.08 ± 0.07 |
+
+Each cell is the percentage of simulated studies (search columns) or nominees (the other two) that pass, ± its
+standard error. Search: 2,000 at each of 3,360, 2,400 and 720 settings and 800 at 13,200 settings (400 resamples
+each) per row; a study passes when its search-adjusted p-value is below 0.05, every setting eligible and every
+setting with all 50 windows valid (in the study window 0 is refused for every setting of families P, H, R and X,
+which have at most 49). Every search column searches the first settings of the same simulated studies, so a family's
+column is a slice of them, not a separate simulated study: the 720 settings are the first of the 2,400, these the
+first of the 3,360 and these the first of the 13,200 (clusters of 25 from the start of a study: 28 and one of 20 in
+720, 96 in 2,400, 134 and one of 10 in 3,360 and 528 in 13,200), and all draw the same resampled windows, as in the
+study. The columns are therefore not independent samples of one another. The 13,200-setting column has fewer studies
+only because each costs about four times as much as one at 3,360. The protocol's study uses 10,000 resamples.
+Confirmation and reading: 20,000 nominees per row, one setting over 24 windows each, 10,000 resamples, k = 5; the
+confirmation test passes with at least 20 valid windows, a mean above 0 and a p-value below 0.01, the reading when it
+says yes.
+
+Rows. Skewed returns are a shifted lognormal with mean 0 and standard deviation 1. Without a trade: exactly half of
+the windows return exactly 0 (in the search, the same windows for a cluster). In runs: a first-order autoregression
+whose returns have lag-1 autocorrelation 0.2. Regimes: a good or a bad state, kept from one window to the next with
+probability 0.75 and 0.875 (stretches of 4 and 8 windows on average), moves the mean by plus or minus 0.63 and 0.52
+standard deviations, plus normal noise: mean exactly 0, lag-1 autocorrelation 0.2 as in the runs, autocorrelation at
+lag 2 of 0.10 and 0.15 against 0.04 in the runs. The buy-and-hold reading tests r = 0.4 b + e, with e the row's
+returns rescaled to a standard deviation of 3% and b the comparison account, drawn independently for every window
+(and of e) from a normal distribution with mean 6% and standard deviation 15%. In the last row the confirmation test
+is applied to that r as it is; a dash: does not apply (the protocol defines that row for the two 24-window tests
+only). That row's reading cell simulates the same r as the first row's (bell-shaped e, the same b) on other simulated
+nominees: the two cells are two samples of one rate, and differ only by sampling error.
+
+The lag-1 autocorrelation of the 24 windows the confirmation test saw averaged -0.041 for independent bell-shaped
+returns, 0.126, 0.125 and 0.126 in the runs rows and 0.122 and 0.096 in the regimes rows. Written by
+`node research/calibration.mjs --write` from `research/calibration.json`, which holds every count.
 <!-- calibration:sizes:end -->
 
-The search columns simulate the grid as clusters of 25 near-identical settings over 50 windows; how alike the real
-grid's settings are cannot be known before the data. For the last column each row's returns, scaled to a standard
-deviation of 3%, are added to 40% of a comparison account that gains 6% a window with a standard deviation of
-15%. The last row is that same simulated rule with bell-shaped returns, and there the confirmation test is applied
-to its returns as they are: it has no timing value, only time spent invested in a rising market.
+The search columns are the widths the study searches: each family alone (P, H and R have 3,360 settings each, X has
+2,400 and L 720) and all 13,200 pooled. They simulate the grid as clusters of 25 near-identical settings over 50
+windows; how alike the real grid's settings are cannot be known before the data. For the last column each row's
+returns, scaled to a standard deviation of 3%, are added to 40% of a comparison account that gains 6% a window with a
+standard deviation of 15%. The last row is that same simulated rule with bell-shaped returns, and there the
+confirmation test is applied to its returns as they are: it has no timing value, only time spent invested in a rising
+market.
 
 Read row by row:
 
 - **Independent windows** (the first five rows). The confirmation test and the buy-and-hold reading stay within
-  about twice their level whatever the shape of the returns. The search-adjusted p-value is near its level for one
-  family and several times too strict for all families pooled.
-- **Runs** (the next three rows: each window leans toward the one before it). Every test passes too often, the
-  search-adjusted p-value by the widest margin.
+  about twice their level whatever the shape of the returns: at most 1.59 ± 0.09% and 1.94 ± 0.10% against 1%.
+  In every search column the search-adjusted p-value passes less often than its 5%, each cell by about two
+  standard errors or more, so it is stricter than it claims; the cells nearest the level are 4.1 ± 0.4% (family X,
+  bell-shaped) and 4.0 ± 0.4% (family L, skewness -0.95). With returns of the first four shapes it passes 2.4% to
+  4.1% of studies at the width of one family and 1.6% to 3.5% pooled; the pooled cell is within 1.0 percentage point
+  of the 3,360-setting cell in each of those rows. Where half the windows have no trade it hardly ever passes: 0.1%
+  to 0.3% of studies, and 1.7 ± 0.3% at family L's 720 settings.
+- **Runs** (the next three rows: each window leans toward the one before it). Every test passes too often. As a
+  multiple of its level: the search 2.3 to 3.7 times (11.7% to 18.4% against 5%), the confirmation test 1.5 to 2.8
+  times (1.47% to 2.80% against 1%) and the reading 1.75 to 3.3 times (1.75% to 3.29% against 1%). Which test is
+  furthest from its level depends on the shape of the returns. With bell-shaped returns it is the search (3.1
+  times at 3,360 settings and 3.5 pooled, against 1.75 for the reading); with skewness -1.75 it is the reading (3.3
+  times, against at most 2.8 for the search and the confirmation test). Family L's 720 settings pass less often
+  than the 3,360-setting column in each of the three rows (11.7% to 12.2% against 14.1% to 15.4%), but still more
+  than twice their level.
 - **Regimes** (the two rows after those: good and bad stretches lasting several windows, with the same lag-1
-  autocorrelation as the runs). Every test fails. These are the rows to read before trusting any label.
+  autocorrelation as the runs). Every test passes too often, the search the most in each row: 22.9% to 95.0% of
+  studies against 5% (4.6 to 19 times its level), the confirmation test and the reading 2.45% to 4.91% against 1%
+  (2.5 to 4.9 times). The narrower the search, the less often it passes, and none comes near its level: with
+  stretches of 4 windows 22.9 ± 0.9% at 720 settings, 31.1 ± 1.0% at 2,400, 35.6 ± 1.1% at 3,360 and 54.0 ± 1.8%
+  pooled; with stretches of 8 windows 51.3 ± 1.1%, 72.5 ± 1.0%, 78.8 ± 0.9% and 95.0 ± 0.8%. These are the rows to
+  read before trusting any label.
 - **A rising market** (the last row). The confirmation test does what it says, since the mean really is above
-  zero, and it says so in a large share of samples. The buy-and-hold reading stays near its level. That is why the
-  reading stands beside every label.
+  zero, and it says so in about one sample in five (19.45 ± 0.28%). The buy-and-hold reading stays near its level
+  (1.08 ± 0.07% against 1%). That is why the reading stands beside every label.
 
 Limits that no test on these windows can remove:
 
@@ -255,11 +317,25 @@ Limits that no test on these windows can remove:
 returns; every other setting has none.
 
 <!-- calibration:power:start -->
-(not yet measured: `node research/calibration.mjs --write` fills this table)
+| True mean of one setting (standard deviations per window) | Search, family P, H or R (3,360 settings): p < 0.05 | … and that setting scored best | Search, family X (2,400 settings): p < 0.05 | … and that setting scored best | Search, family L (720 settings): p < 0.05 | … and that setting scored best | Search, all families pooled (13,200 settings): p < 0.05 | … and that setting scored best | Confirmation (24 windows): passes at 0.01 |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 0.25 | 3.6 ± 0.8 | 1.4 ± 0.5 | 4.8 ± 1.0 | 1.6 ± 0.6 | 5.8 ± 1.0 | 3.4 ± 0.8 | 4.0 ± 1.4 | 1.0 ± 0.7 | 9.0 ± 0.4 |
+| 0.5 | 25.0 ± 1.9 | 23.0 ± 1.9 | 29.0 ± 2.0 | 26.6 ± 2.0 | 41.4 ± 2.2 | 39.6 ± 2.2 | 15.5 ± 2.6 | 12.5 ± 2.3 | 39.7 ± 0.7 |
+| 0.75 | 80.4 ± 1.8 | 80.0 ± 1.8 | 82.6 ± 1.7 | 82.2 ± 1.7 | 92.6 ± 1.2 | 92.4 ± 1.2 | 63.0 ± 3.4 | 61.5 ± 3.4 | 80.3 ± 0.6 |
+| 1 | 99.0 ± 0.4 | 99.0 ± 0.4 | 99.2 ± 0.4 | 99.0 ± 0.4 | 100 (all of 500) | 100 (all of 500) | 99.5 ± 0.5 | 99.5 ± 0.5 | 96.9 ± 0.2 |
+
+Each cell is a percentage ± its standard error. Independent bell-shaped returns: the first row's own simulated
+studies and nominees, with the mean added to every window of one setting (in the search, the eighth setting of the
+first cluster, in every column). Search: 500 at each of 3,360, 2,400 and 720 settings and 200 at 13,200 settings (400
+resamples each) per mean; "scored best" also needs that setting to hold the highest score, so that the search would
+point at it. Confirmation: 5,000 nominees per mean, passing as in the table above.
 <!-- calibration:power:end -->
 
-A mean of 0.75 standard deviations per 28-day window is, over 13 windows a year, a yearly return of about 2.7
-times its yearly standard deviation.
+At 0.5 and 0.75 standard deviations family L's 720 settings find a real mean more often than 2,400 or 3,360
+settings, and each of those more often than all 13,200 pooled (at 0.5: 41.4 ± 2.2%, 29.0 ± 2.0%, 25.0 ± 1.9% and
+15.5 ± 2.6% of studies); between 2,400 and 3,360 settings the difference is within sampling error. A mean of 0.75
+standard deviations per 28-day window is, over 13 windows a year, a yearly return of about 2.7 times its yearly
+standard deviation.
 
 ## Always reported, whatever the outcome
 
@@ -279,13 +355,13 @@ times its yearly standard deviation.
 A confirmed nominee means only that one setting, chosen on 2020 to 2023, also had a positive mean modeled return on
 2023 to 2025 at these cost assumptions. If the buy-and-hold reading beside it is *no*, that return cannot be told
 apart from holding a share of the two assets while they rose, and it justifies nothing further. If the reading is
-*yes*, it would justify writing a held-out contract for that setting and nothing more: not a trading edge, not
-executable fills, not future profit. Both carry the limits measured above. They pass too often when good and bad
-windows come in regimes, so a pass is a reason to test on untouched data and never a finding by itself. Replay
-quotes are candle closes with an assumed spread; latency, queue position, market impact, taxes and funding are not
-modeled, and the fee assumption is one venue's published rate, not a measured cost. If nothing is confirmed, that
-finding is bounded the same way: none of the settings searched was confirmed on these windows at these costs,
-which does not show that no rule could be. Either outcome is reported with the same prominence.
+*yes*, it would justify writing a held-out contract for that setting and nothing more: not a demonstrated trading
+advantage, not executable fills, not future profit. Both carry the limits measured above. They pass too often when
+good and bad windows come in regimes, so a pass is a reason to test on untouched data and never a finding by itself.
+Replay quotes are candle closes with an assumed spread; latency, queue position, market impact, taxes and funding are
+not modeled, and the fee assumption is one venue's published rate, not a measured cost. If nothing is confirmed, that
+finding is bounded the same way: none of the settings searched was confirmed on these windows at these costs, which
+does not show that no rule could be. Either outcome is reported with the same prominence.
 
 Simulated cash only. No orders, keys, wallets or real-money path exist or are added.
 
@@ -326,3 +402,33 @@ description of its tests did not. Their findings, and what changed:
 The data boundary, the windows, the design and confirmation sets, the simulation settings, the cost levels, the
 settings searched, the four rule-change definitions, the score, both p-values, the nomination rule and the three
 confirmation labels are unchanged.
+
+**Amendment 3, 2026-12-06, before any exploration data was retrieved.** Amendment 2's text, its prose about the
+tests included, was committed while its two tables were placeholders (commit `f0e26e8`). Its code and the
+measurement the tables are written from were committed later (commit `69f274c`), and that commit filled the two
+tables and changed no prose outside them. Verifier agents then compared this file's prose with that committed
+measurement, on synthetic data only, and found sentences it did not support, figures in Amendment 2's reasons among
+them; the search test had also not been measured at the widths of families X and L. J approved both corrections
+("Yes to both"). This amendment therefore comes after Amendment 2's code and calibration were committed, and still
+before any exploration data was retrieved. The text of Amendments 1 and 2 is kept as it was written; where a figure
+quoted there describes the current tests and differs from the committed measurement, this amendment says so. What
+changed:
+
+| Change | Reason |
+|---|---|
+| Both tables have a search column for family X (2,400 settings) and one for family L (720 settings), each measured at its own width, beside those for families P, H and R (3,360 each) and all families pooled (13,200). The new columns search the first 2,400 and 720 settings of the same simulated studies; every cell measured before reproduces exactly | The study reports a search-adjusted p-value for every family, X and L included, but the tables measured the search only at 3,360 and 13,200 settings, and a verifier's scratch check suggested that L, much narrower, behaves differently. The committed measurement shows it does: with no skill, under regimes L passes 22.9 ± 0.9% and 51.3 ± 1.1% of studies against 35.6 ± 1.1% and 78.8 ± 0.9% at 3,360 settings, and in runs 11.7% to 12.2% against 14.1% to 15.4% |
+| The paragraph before the first table says "the four search columns" where it said "the two" | The new columns |
+| The paragraph after the first table names each family's width | The new columns |
+| "Read row by row", independent windows: the highest cells of the confirmation test and the reading are quoted (1.59 ± 0.09% and 1.94 ± 0.10% against 1%), and the search-adjusted p-value is below its 5% level in every search column, each cell by about two standard errors or more, with the figures. It said: "near its level for one family and several times too strict for all families pooled" | The committed table shows families P, H and R (3,360 settings) and all families pooled alike: with returns of the first four shapes 2.4% to 3.8% of studies at 3,360 settings and 1.6% to 3.5% pooled, within 1.0 percentage point of each other row by row; where half the windows have no trade, 0.2 ± 0.1% and 0.1 ± 0.1%. Family X's 2,400 settings are alike too (2.5% to 4.1%, and 0.3 ± 0.1%). Family L's 720 settings pass more often than pooled with skewed returns (3.4% to 4.0% against 1.6% to 2.6%) and where half the windows have no trade (1.7 ± 0.3% against 0.1 ± 0.1%), though still below 5%. The cells nearest the level are 4.1 ± 0.4% (family X, bell-shaped) and 4.0 ± 0.4% (family L, skewness -0.95), each about two standard errors below it |
+| "Read row by row", runs: how often each test passes, as a multiple of its level, and which test is furthest from its level depends on the shape of the returns. It said that every test passes too often, "the search-adjusted p-value by the widest margin" | As a multiple of the level this holds for bell-shaped returns (the search 3.1 times at 3,360 settings, the reading 1.75 times) but not with skewness -1.75: there the reading passes 3.29 ± 0.13% against 1% (3.3 times) and the search 14.1 ± 0.8% at 3,360 settings and 13.4 ± 1.2% pooled against 5% (2.8 and 2.7 times) |
+| "Read row by row", regimes: how far each test passes too often, column by column. It said: "Every test fails" | Still true, but the new columns show that the search fails less the narrower it is (22.9 ± 0.9% at 720 settings against 54.0 ± 1.8% pooled, with stretches of 4 windows), and a family's p-value is read at that family's width |
+| "Read row by row", a rising market: the confirmation test says the mean is above zero "in about one sample in five (19.45 ± 0.28%)", and the reading's cell is quoted (1.08 ± 0.07% against 1%). It said: "in a large share of samples" | The committed measurement is 19.45 ± 0.28%, which "a large share" overstates. The reading's cell is the figure behind "stays near its level" |
+| New sentence after the power table: at 0.5 and 0.75 standard deviations family L's 720 settings find a real mean more often than 2,400 or 3,360 settings, and each of those more often than all 13,200 pooled; between 2,400 and 3,360 settings the difference is within sampling error | The new columns: at 0.5 standard deviations 41.4 ± 2.2% of studies at 720 settings against 29.0 ± 2.0% at 2,400, 25.0 ± 1.9% at 3,360 and 15.5 ± 2.6% pooled; at 0.75, 92.6 ± 1.2%, 82.6 ± 1.7%, 80.4 ± 1.8% and 63.0 ± 3.4% |
+| Figures quoted in Amendment 2's reasons, and Amendment 1's "10% with it", are set beside the committed measurement's here | Those reasons quote an earlier verifier's own figures, not the measurement committed with Amendment 2's code (`research/calibration.json`). The committed measurement contradicts these: under the two regimes the lag-1 autocorrelation of the 24 windows the confirmation test saw averages 0.122 and 0.096, not "0.06 to 0.08", and the confirmation test passes 2.45 ± 0.11% and 4.91 ± 0.15% against 1%, about 2.5 and 4.9 times too often, not "five to thirteen times"; on independent returns the pooled search passes 1.6% to 3.5% with the first four shapes (1.4 to 3.1 times too rarely) and 0.1 ± 0.1% where half the windows have no trade, not "about ten times too rarely". At 3,360 settings (families P, H and R) the search passes about as rarely (2.4% to 3.8%, and 0.2 ± 0.1%), and at family X's 2,400 too (2.5% to 4.1%, and 0.3 ± 0.1%); family L's 720 settings pass more often (3.4% to 4.0%, and 1.7 ± 0.3%). In runs with bell-shaped returns the committed measurement is 15.4 ± 0.8% of studies at 3,360 settings and 17.5 ± 1.3% pooled; Amendment 2's "17%" and "about 20%" are within about two standard errors of these, so the measurement does not contradict them. Amendment 1's "10% with it" is the figure of the table Amendment 1 added, measured at 300 settings, a width no family has (Amendment 2's reasons say so); with the factor, the committed measurement at the study's widths is 12.2 ± 0.7% (720 settings) to 17.5 ± 1.3% (pooled) in bell-shaped runs, and the search without the factor is not measured again. The changes Amendment 2 made stand on these figures; in particular, under regimes the lag-1 autocorrelation averages no more than in the runs rows (0.125 and 0.126), so it does not single regimes out |
+| "What a result would and would not establish" says "not a demonstrated trading advantage" where it said "not a trading edge", and the report now quotes that section word for word | The report's tests forbid the earlier phrase's last word in the results, as a word that claims more than was measured, so the report printed the reworded phrase with a note saying so. The two phrases make the same point; the protocol now carries the report's wording, so the report quotes it without a note |
+| The status at the top says the protocol was amended three times, names Amendment 3, and names the commit of Amendment 2's text (`f0e26e8`) and the commit that filled its tables (`69f274c`) | This amendment. Amendment 2's prose about the tests was written while its tables were placeholders, and the commit that filled them changed no prose; the status gave Amendment 2 no commit |
+
+The data boundary, the windows, the design and confirmation sets, the simulation settings, the cost levels, the
+settings searched, the four rule-change definitions, the score, both p-values, the nomination rule, the three
+confirmation labels, the buy-and-hold reading and the three limits that no test on these windows can remove are
+unchanged, and so is every cell of the two tables measured before this amendment.

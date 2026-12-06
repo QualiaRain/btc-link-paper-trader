@@ -1,6 +1,7 @@
 // Exploration dataset for research/PROTOCOL.md ("Data boundary"): the hard bounds, the on-disk candle store that
-// research/fetch-candles.mjs writes, the loader every simulator reads it through, and the two checks the study
-// makes on a store before it runs (storeCompleteness, receiptsSummary). node: built-ins only.
+// research/fetch-candles.mjs writes, the loader every simulator reads it through, and what the study reads about a
+// store before it runs (storeCompleteness and receiptsFromExchange, which decide whether it may run, and
+// receiptsSummary, which it records). node: built-ins only.
 //
 // Conventions mirrored from the app:
 //   * A candle is stamped with its close: bucketStartSeconds*1000 + 60000
@@ -43,6 +44,10 @@ export const ASSETS = ['BTC', 'LINK'];
 // public completed one-minute candles"). The fetcher writes it for the exchange host only, and storeCompleteness
 // compares a manifest's source with it.
 export const SOURCE = 'Coinbase Exchange public completed one-minute candles (https://api.exchange.coinbase.com)';
+// Where a request to the exchange goes: research/fetch-candles.mjs COINBASE_URL (research/study.test.mjs checks
+// that the two are equal; that file imports this one, so the value is written twice rather than imported).
+// receiptsFromExchange compares every receipt's URL with it.
+export const EXCHANGE_ORIGIN = 'https://api.exchange.coinbase.com';
 
 // The data boundary. These bound candle BUCKET STARTS: a bucket is allowed iff
 // EXPLORATION_FROM <= bucketStartMs < RESERVED_FROM. They are constants of the pre-registered protocol; no option,
@@ -253,12 +258,16 @@ export function coverage(market, startClose, endClose) {
 }
 
 // PROTOCOL.md "The study runs only on a complete store: every month from 2020-01 to 2025-09 present and complete
-// for both assets, fetched from the exchange." Returns {complete, source, sourceIsExchange, problems}:
+// for both assets, fetched from the exchange. A month that holds no row for an asset is not complete." Returns
+// {complete, source, sourceIsExchange, problems}:
 //   complete          every month of explorationMonths() has, for both assets, a manifest entry that is marked
 //                     complete, whose stored [from, to) covers the whole month clipped to the exploration bounds (so
-//                     2025-09 runs through the bucket starting 2025-09-29T23:59Z), and whose files verify against it
-//                     (readMonth, with a receipts file bound: a month no receipt vouches for was not fetched).
-//   source            the manifest's source text; sourceIsExchange is true only when it is exactly SOURCE.
+//                     2025-09 runs through the bucket starting 2025-09-29T23:59Z), that holds at least one row and
+//                     at least one receipt, and whose files verify against it (readMonth, with a receipts file
+//                     bound: a month no receipt vouches for was not fetched).
+//   source            the manifest's source text; sourceIsExchange is true only when it is exactly SOURCE. This is
+//                     the label alone: the receipts' side of "fetched from the exchange" is receiptsFromExchange
+//                     below, and a caller needs both (research/study.mjs asks both).
 //   problems          [{asset, month, problem}], one per failing month, assets in ASSETS order, months in time order.
 // `complete` says nothing about the source: a caller needs both. A missing or unreadable manifest throws, as it
 // does in loadSeries. Every month file is read once, so this costs about as much as loading both series.
@@ -274,11 +283,59 @@ export function storeCompleteness(dir = DEFAULT_DIR) {
       problem = `stored for ${typeof entry.from === 'string' && typeof entry.to === 'string' ? `${entry.from} to ${entry.to}` : 'an unrecorded range'}` +
         `, which does not cover the whole month ${iso(from)} to ${iso(to)}`;
     else if (typeof entry.receiptsSha256 !== 'string') problem = 'no receipts file is bound to this month (the entry has no receiptsSha256)';
+    // Amendment 2: "A month that holds no row for an asset is not complete." Checked before the files, from the
+    // entry; readMonth below then makes sure the candle file holds what the entry says.
+    else if (entry.rows === 0) problem = 'holds no row: a month without a single candle is not complete';
+    else if (entry.receipts === 0) problem = 'holds no receipt: no exchange response vouches for this month';
     else try { readMonth(dir, asset, month, entry); }
     catch (error) { problem = `does not verify against the manifest: ${error.message.replace(`${asset} ${month}: `, '')}`; }
     if (problem) problems.push({asset, month, problem});
   }
   return {complete: problems.length === 0, source: manifest.source, sourceIsExchange: manifest.source === SOURCE, problems};
+}
+
+// The receipts' side of "fetched from the exchange" (PROTOCOL.md, Data boundary, as amended: it "is read from the
+// store's own records (its source label and the request receipts bound to each month); that catches accidents and
+// cannot prove where a file came from"). For every month of explorationMonths() whose manifest entry is marked
+// complete and binds a receipts file, every line of that file is read: a receipt is from the exchange when it is
+// a JSON object whose url parses, has the origin EXCHANGE_ORIGIN exactly (https, that host, no port, no user) and
+// asks for that asset's candles (path /products/<ASSET>-USD/candles). Returns {receipts, fromExchange, elsewhere}:
+// receipts and fromExchange are counts over the store, and elsewhere lists, per asset and month (ASSETS order, then
+// time order), {asset, month, receipts, notFromExchange, example}, with example the origin of the first receipt that
+// is not the exchange's ('not a URL' or 'not a receipt' when it has none). A receipts file that is absent or does not
+// match the manifest is skipped here: storeCompleteness names that month. A month listed under elsewhere is not a
+// month fetched from the exchange, whatever the manifest's label says.
+export function receiptsFromExchange(dir = DEFAULT_DIR) {
+  const manifest = requireManifest(dir), elsewhere = [];
+  let receipts = 0, fromExchange = 0;
+  for (const asset of ASSETS) for (const month of explorationMonths()) {
+    const entry = manifest.assets[asset]?.months[month];
+    if (entry?.complete !== true || typeof entry.receiptsSha256 !== 'string') continue;
+    let bytes;
+    try { bytes = readFileSync(monthPaths(dir, asset, month).receipts); } catch { continue; }
+    if (sha256Hex(bytes) !== entry.receiptsSha256) continue;
+    let count = 0, foreign = 0, example = null;
+    for (const line of bytes.toString('utf8').split('\n')) {
+      if (!line.length) continue;
+      count++;
+      let origin = 'not a receipt', path = null;
+      try {
+        const receipt = JSON.parse(line);
+        if (receipt !== null && typeof receipt === 'object' && typeof receipt.url === 'string') {
+          origin = 'not a URL';
+          const url = new URL(receipt.url);
+          origin = url.origin === 'null' ? `${url.protocol} (no origin)` : url.origin;
+          path = url.username || url.password ? null : url.pathname;   // a user in the URL is not what the fetcher writes
+        }
+      } catch { /* origin stays what could be read */ }
+      if (origin === EXCHANGE_ORIGIN && path === `/products/${asset}-USD/candles`) continue;
+      foreign++;
+      example ??= origin !== EXCHANGE_ORIGIN ? origin : path === null ? `${origin} with a user name in the URL` : `${origin}${path}`;
+    }
+    receipts += count; fromExchange += count - foreign;
+    if (foreign) elsewhere.push({asset, month, receipts: count, notFromExchange: foreign, example});
+  }
+  return {receipts, fromExchange, elsewhere};
 }
 
 // What the receipts files on disk are, per asset, for the manifest's complete months: {files, receipts, sha256}

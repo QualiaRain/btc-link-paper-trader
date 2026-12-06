@@ -2,32 +2,58 @@
 // renderResults() is a pure function of the record, so the report can be rebuilt from exploration.json alone.
 //
 // Wording rules, checked by research/study.test.mjs: this is exploration, not evidence; every number the run
-// produced is labelled Measured, everything else is fixed text of research/PROTOCOL.md; a label of "not confirmed"
-// is bounded as the protocol bounds it; no word that claims more than was measured.
+// produced is labelled Measured, everything else is fixed text of research/PROTOCOL.md; every printed label has the
+// buy-and-hold reading beside it (labelWithReading); "not confirmed" is bounded as the protocol bounds it, and only
+// where some nominee was not confirmed; no word that claims more than was measured.
 // Simulated cash only. Nothing here trades, fetches or reads market data.
 
-// PROTOCOL.md, "What a result would and would not establish". One phrase is reworded: where the protocol says
-// what a confirmed nominee would not be, its first item is written here as "not a demonstrated trading
-// advantage", because the repository's results never use the protocol's own word for it.
+// PROTOCOL.md, "What a result would and would not establish", as amended (Amendment 2: the reading beside a
+// confirmed label decides what it justifies, and the sentence about "not confirmed" is conditional; Amendment 3:
+// the protocol itself says "not a demonstrated trading advantage", the wording this report used to substitute with
+// a note), word for word.
 export const LIMITS = Object.freeze([
   'A confirmed nominee means only that one setting, chosen on 2020 to 2023, also had a positive mean modeled return ' +
-    'on 2023 to 2025 at these cost assumptions. It would justify writing a held-out contract for that setting and ' +
-    'nothing more: not a demonstrated trading advantage, not executable fills, not future profit. Replay quotes are ' +
-    'candle closes with an assumed spread; latency, queue position, market impact, taxes and funding are not ' +
-    'modeled, and the fee assumption is one venue\'s published rate, not a measured cost. "Not confirmed" is bounded ' +
-    'the same way: no setting among the 13,200 searched was confirmed on these windows at these costs. Either ' +
-    'outcome is reported with the same prominence.',
+    'on 2023 to 2025 at these cost assumptions. If the buy-and-hold reading beside it is *no*, that return cannot be ' +
+    'told apart from holding a share of the two assets while they rose, and it justifies nothing further. If the ' +
+    'reading is *yes*, it would justify writing a held-out contract for that setting and nothing more: not a ' +
+    'demonstrated trading advantage, not executable fills, not future profit. Both carry the limits measured above. ' +
+    'They pass too often when good and bad windows come in regimes, so a pass is a reason to test on untouched data ' +
+    'and never a finding by itself. Replay quotes are candle closes with an assumed spread; latency, queue position, ' +
+    'market impact, taxes and funding are not modeled, and the fee assumption is one venue\'s published rate, not a ' +
+    'measured cost. If nothing is confirmed, that finding is bounded the same way: none of the settings searched was ' +
+    'confirmed on these windows at these costs, which does not show that no rule could be. Either outcome is ' +
+    'reported with the same prominence.',
   'Simulated cash only. No orders, keys, wallets or real-money path exist or are added.',
 ]);
-// PROTOCOL.md, "What the two tests can and cannot do": the "two limits no test on these windows can remove".
+// PROTOCOL.md, "What the tests can and cannot do": its list under "Limits that no test on these windows can remove:"
+// (Amendment 2 added Regimes and rewrote Low power), word for word.
 export const TEST_LIMITS = Object.freeze([
   '**Rare large losses.** A rule that gains a little in most windows and loses a lot in one window out of twenty ' +
     'looks excellent in every sample that happens to contain no such loss; with 24 windows that is about three ' +
     'samples in ten. The worst window and the skewness are reported so this shape can be seen, but an unseen loss ' +
     'cannot be.',
-  '**Low power for slow rules.** With 24 or 50 windows these tests can only detect a mean return of roughly half a ' +
-    'standard deviation per window or more. "Not confirmed" does not show a smaller positive mean is absent.',
+  '**Regimes.** When good and bad windows come in stretches lasting several windows, 24 or 50 windows hold only a ' +
+    'handful of independent stretches, and a sample that happens to hold few bad ones looks excellent. Substitutes ' +
+    'were measured (a t-test on means of blocks of three, four or six windows, and a long-run variance with four ' +
+    'lags) and none brought the confirmation test back to its level on 24 windows. So the limit is stated instead: ' +
+    '**every label in this protocol assumes that a setting\'s good and bad windows do not come in stretches longer ' +
+    'than about one window, and for these two assets that cannot be assumed.** The lag-1 autocorrelation of 24 ' +
+    'windows does not reveal such stretches, which is why lags 1 to 4, the two halves and the lowest third are ' +
+    'reported beside it.',
+  '**Low power.** The table below shows how often a real mean is found. "Not confirmed" does not show that a ' +
+    'smaller positive mean is absent.',
 ]);
+// The words that stand beside every printed label (PROTOCOL.md, Confirmation, Amendment 2: "More than a share of
+// buy-and-hold: yes or no. Stated beside the label of every nominee, wherever the label is printed").
+export const READING_WORDS = 'more than a share of buy-and-hold';
+// The one formatter of a nominee's label. Every place that prints a label, in this file and in the summary that
+// research/study.mjs prints, prints it through this function, so the reading cannot be left out of one of them.
+// `confirmation` is a nominee's confirmation record; a record without its buy-and-hold reading is refused.
+export function labelWithReading(confirmation) {
+  const reading = confirmation?.buyAndHold?.reading;
+  if (reading !== 'yes' && reading !== 'no') throw new Error('A label is printed only with its buy-and-hold reading beside it');
+  return `${confirmation.label.toUpperCase()}; ${READING_WORDS}: ${reading}`;
+}
 // The section headings, in the order the report has them.
 export const SECTIONS = Object.freeze(['Status: what was run', 'Nominees and their labels',
   'The default setting on all windows', 'Per family', 'Each nominee: design and confirmation numbers', 'Engine check',
@@ -87,6 +113,32 @@ function labelWords(c) {
     (positiveMeanFee10 ? 'stayed above 0' : 'was not above 0, so it is not cost-robust');
 }
 
+// What the buy-and-hold reading says in plain words, from the conditions the run measured.
+function readingWords(c) {
+  const h = c.buyAndHold, fit = h.fit, bar = number(h.threshold, 4);
+  if (h.reading === 'yes')
+    return `its return is more than a share of buy-and-hold: over ${fit.n} windows the intercept of r on b is ` +
+      `${percent(fit.intercept)} per window, above 0, with the reading's p-value ${pValue(h.p)} below ${bar}`;
+  const {enoughWindows, positiveIntercept, pBelowThreshold} = h.conditions, defined = !absent(fit.slope);
+  const failed = [...(enoughWindows ? [] : [`it has ${fit.n} valid confirmation windows and needs at least ${h.minValidWindows}`]),
+    ...(positiveIntercept ? [] : [defined ? 'the intercept of r on b is not above 0' : 'the fit of r on b cannot be computed']),
+    ...(pBelowThreshold ? [] : [`the reading's p-value ${pValue(h.p)} is not below ${bar}`])];
+  return `its return cannot be told apart from holding ${defined ? `the fraction ${number(fit.slope, 3)}` : 'a share'} of the ` +
+    `comparison account, because ${failed.join(', and ')}`;
+}
+
+// The comparison account's own row in words (PROTOCOL.md, Confirmation: "did simply holding pass?").
+function comparisonWords(row, resamples) {
+  const numbers = `mean return ${percent(row.mean)} per window over ${whole(row.n)} confirmation windows above the coverage ` +
+    `floor, T ${number(row.T)}, p (Student t) ${pValue(row.pT)}, p (resample) ${pValue(row.pResample, resamples)}, ` +
+    `confirmation p ${pValue(row.p)}`;
+  if (!row.k) return `${numbers}; with no nominee there is no k, so no verdict`;
+  const {enoughWindows, positiveMean, pBelowThreshold} = row.conditions;
+  return `${numbers}. With k = ${row.k}: at least ${row.minValidWindows} valid windows: ${yesNo(enoughWindows)}; mean above 0: ` +
+    `${yesNo(positiveMean)}; confirmation p below ${number(row.threshold, 4)}: ${yesNo(pBelowThreshold)}. Simply holding ` +
+    `${row.meetsConfirmedConditions ? 'would meet' : 'would not meet'} the conditions of "confirmed at default costs"`;
+}
+
 // One row of statistics for a cost level of a nominee's confirmation windows.
 const levelRow = (name, level, resamples) => [name, whole(level.n), percent(level.mean), number(level.sd, 3),
   number(level.T), number(level.skewness), number(level.lag1), pValue(level.pT), pValue(level.pResample, resamples),
@@ -95,7 +147,7 @@ const levelRow = (name, level, resamples) => [name, whole(level.n), percent(leve
 
 export function renderResults(results) {
   const {banner, protocol, deviations, readings, code: codeState, data, previousRun, windows, invalidWindows,
-    designGrid, pooled, nominees, families, defaultSetting, costHurdle, timing} = results;
+    designGrid, pooled, nominees, comparison, families, defaultSetting, costHurdle, timing} = results;
   const p = protocol.windows, k = nominees.length, searched = whole(designGrid.settings);
   const resamples = protocol.resampling.resamples;
   const out = [], add = (...lines) => out.push(...lines), section = index => add('', `## ${SECTIONS[index]}`, '');
@@ -122,6 +174,9 @@ export function renderResults(results) {
       `${yesNo(codeState.engine.equalsReference)}.` +
       (codeState.problems.length ? ` The commit does not name the code that ran: ${codeState.problems.join('; ')}.` : ''),
     `- Data. ${M}: ${data.kind}; source "${data.source}"; complete exchange store: ${yesNo(data.completeExchangeStore)}; ` +
+      (data.completeness ? `every month of both assets present, whole and holding rows: ${yesNo(data.completeness.complete)}; ` +
+        `receipts naming the exchange: ${whole(data.completeness.receiptsFromExchange.fromExchange)} of ` +
+        `${whole(data.completeness.receiptsFromExchange.receipts)}; ` : '') +
       `manifest SHA-256 ${data.manifestSha256 ? code(data.manifestSha256) : 'none (no store was read)'}; ` +
       `${whole(rows.BTC)} BTC rows and ${whole(rows.LINK)} LINK rows, closes from ${first ?? 'n/a'} to ${last ?? 'n/a'}.`,
     `- Run. ${M}: started ${timing.startedAt}; wall time ${number(timing.wallSeconds, 1)} s; Node ${codeState.node}; ` +
@@ -144,20 +199,38 @@ export function renderResults(results) {
   } else {
     add(`${M}: ${k} nominee${k === 1 ? '' : 's'}, at most one per family, chosen on the design windows only. With k = ${k} a ` +
       `nominee is confirmed only on at least ${p.minValidConfirmationWindows} valid confirmation windows, with a mean ` +
-      `return above 0 and a confirmation p-value below 0.05 / ${k} = ${number(0.05 / k, 4)}.`, '');
+      `return above 0 and a confirmation p-value below 0.05 / ${k} = ${number(0.05 / k, 4)}. Beside each label: more than ` +
+      'a share of buy-and-hold, yes or no (r regressed on the comparison account\'s return b; yes needs at least ' +
+      `${p.minValidConfirmationWindows} valid windows, an intercept above 0 and the reading's p-value below the same bar).`, '');
     for (const {id, setting, confirmation: c} of nominees)
-      add(`- **${id}** (${settingWords(setting)}): **${c.label.toUpperCase()}**. ${M}: mean return ${percent(c.mean)} per ` +
+      add(`- **${id}** (${settingWords(setting)}): **${labelWithReading(c)}**. ${M}: mean return ${percent(c.mean)} per ` +
         `window over ${c.n} valid confirmation windows, confirmation p-value ${pValue(c.p)} against ${number(c.threshold, 4)}, ` +
-        `mean return at feeBps 10 ${percent(c.fee10.mean)}. In plain words: ${labelWords(c)}.`);
+        `mean return at feeBps 10 ${percent(c.fee10.mean)}; intercept of r on b ${percent(c.buyAndHold.fit.intercept)}, slope ` +
+        `${number(c.buyAndHold.fit.slope, 3)}, the reading's p-value ${pValue(c.buyAndHold.p)}. In plain words: ` +
+        `${labelWords(c)}; ${readingWords(c)}.`);
+    add('', `${M}, the same in one table:`, '',
+      ...table(['Nominee', 'Label and buy-and-hold reading', 'Valid windows', 'Mean return', 'Confirmation p', 'Bar 0.05 / k',
+        'Intercept of r on b', 'Slope', 'Reading p'], nominees.map(({id, confirmation: c}) => [code(id), labelWithReading(c),
+        whole(c.n), percent(c.mean), pValue(c.p), number(c.threshold, 4), percent(c.buyAndHold.fit.intercept),
+        number(c.buyAndHold.fit.slope, 3), pValue(c.buyAndHold.p)])));
   }
+  // PROTOCOL.md, Always reported: "For every nominee: its label with the buy-and-hold reading beside it, and the
+  // comparison account's own row." The row is the same for every nominee, so it is printed once, here.
+  add('', `The comparison account's own row (did simply holding pass?). ${M}: ${comparisonWords(comparison, resamples)}.`);
   const confirmedCount = nominees.filter(n => n.confirmation.label !== 'not confirmed').length;
+  // Amendment 2: the sentence about "not confirmed" is conditional. It stands here only when some nominee was not
+  // confirmed, the one about confirmed nominees only when one was, and the one about the whole search only when
+  // nothing was confirmed.
   add('', 'What a label means, and no more:', '',
-    '- A confirmed nominee means only that this one setting, chosen on the design windows, also had a positive mean ' +
-      'modeled return on the confirmation windows at these cost assumptions. It would justify writing a held-out ' +
-      'contract for that setting and nothing more.',
-    '- "Not confirmed" is bounded the same way: it says that on these windows at these costs the setting was not ' +
-      'confirmed. It does not show a smaller positive mean is absent.',
-    ...(confirmedCount ? [] : [`- ${M}: no setting among the ${searched} searched was confirmed on these windows at these costs.`]),
+    ...(confirmedCount ? ['- A confirmed nominee means only that this one setting, chosen on the design windows, also had ' +
+      'a positive mean modeled return on the confirmation windows at these cost assumptions. If the buy-and-hold reading ' +
+      'beside it is no, that return cannot be told apart from holding a share of the two assets while they rose, and it ' +
+      'justifies nothing further. If the reading is yes, it would justify writing a held-out contract for that setting ' +
+      'and nothing more.'] : []),
+    ...(confirmedCount < k ? ['- "Not confirmed" is bounded the same way: it says that on these windows at these costs ' +
+      'the setting was not confirmed. It does not show that a smaller positive mean is absent.'] : []),
+    ...(confirmedCount ? [] : [`- ${M}: no setting among the ${searched} searched was confirmed on these windows at these ` +
+      'costs, which does not show that no rule could be.']),
     '- Either outcome is reported with the same prominence.');
 
   section(2);
@@ -185,8 +258,9 @@ export function renderResults(results) {
         '', ...best(pooled), '']]),
     '', '- The search-adjusted p-value answers: how often would the best of this many settings look this good if none ' +
       'had a positive mean? It is reported with the nominees, not used as a gate. How often it passes simulated ' +
-      `no-skill data is in ${code(protocol.file)}, "What the two tests can and cannot do", measured there for 300 ` +
-      'settings; `node research/calibration.mjs --settings N` measures it for another number.',
+      `no-skill data is in ${code(protocol.file)}, "What the tests can and cannot do", measured there at the widths the ` +
+      'study searches (each family alone, 3,360, 2,400 and 720 settings, and all 13,200 pooled) and written from ' +
+      '`research/calibration.json`.',
     '- Settings whose design returns are identical window for window count once. The ten considered are therefore ' +
       'distinct; fewer than ten means the family had fewer distinct eligible settings.',
     ...Object.entries(families).map(([family, f]) => {
@@ -201,7 +275,8 @@ export function renderResults(results) {
   section(4);
   if (!k) add(`${M}: there is no nominee.`);
   for (const {id, family, design: g, confirmation: c} of nominees) {
-    const reg = c.regression;
+    const h = c.buyAndHold, fit = h.fit, d = c.descriptive, [first, second] = d.halves, low = d.lowestThird;
+    const span = half => `windows ${half.from} to ${half.to}`;
     add(`### ${id}`, '',
       `Design windows, default costs. ${M}: rank ${g.rank} among the ten considered of family ${family}; ${g.n} valid ` +
         `windows; mean return ${percent(g.mean)}, sd ${number(g.sd, 3)}; t ${number(g.t)}, lag-1 autocorrelation ` +
@@ -215,34 +290,59 @@ export function renderResults(results) {
       ...table(['Cost level', 'Valid windows', 'Mean return', 'sd', 'T', 'Skewness', 'Lag-1 autocorrelation', 'p (Student t)',
         'p (resample)', 'Confirmation p (larger of the two)', 'Share of windows above 0', 'Worst window'],
         [['default', c], ['fee10', c.fee10], ['fee40', c.fee40]].map(([name, level]) => levelRow(COST_WORDS[name], level, resamples))),
-      '', `Label: **${c.label}**. ${M}: at least ${c.minValidWindows} valid windows: ${yesNo(c.conditions.enoughWindows)} ` +
+      '', `Label: **${labelWithReading(c)}**. ${M}: at least ${c.minValidWindows} valid windows: ${yesNo(c.conditions.enoughWindows)} ` +
         `(${c.n}); mean above 0: ${yesNo(c.conditions.positiveMean)}; confirmation p below 0.05 / ${c.k} = ` +
         `${number(c.threshold, 4)}: ${yesNo(c.conditions.pBelowThreshold)} (${pValue(c.p)}); mean above 0 at feeBps 10: ` +
         `${yesNo(c.conditions.positiveMeanFee10)} (${percent(c.meanFee10)}). Only the default row and the feeBps 10 mean ` +
         'decide the label; the other p-values are reported, not used.',
-      '', `Reported alongside, not pass/fail. ${M} at default costs: return r regressed on the comparison account's ` +
-        `return b over ${whole(reg.n)} windows: intercept ${percent(reg.intercept)} (standard error ${number(reg.seIntercept, 3)}, ` +
-        `one-sided p ${pValue(reg.pInterceptGreater)}), slope ${number(reg.slope, 3)} (standard error ${number(reg.seSlope, 3)}); ` +
-        `comparison account mean ${percent(c.meanComparison)}; average fills per window ${number(c.meanFills, 1)}; average ` +
-        `fees per window $${number(c.meanFees)}. Direction sign test, two-sided, forecasts pooled over the windows: ` +
+      // "Fit r = intercept + slope x b by least squares over the nominee's valid confirmation windows. The reading's
+      // p-value is the larger of the fit's one-sided p-value for intercept > 0 ... and the confirmation p-value ...
+      // computed on the series r - slope x b."
+      '', `More than a share of buy-and-hold: **${h.reading}**. ${M}: r = intercept + slope x b fitted over ${whole(fit.n)} ` +
+        `windows: intercept ${percent(fit.intercept)} (standard error ${number(fit.seIntercept, 3)}, one-sided p ` +
+        `${pValue(fit.pInterceptGreater)}, Student's t with n - 2 degrees of freedom), slope ` +
+        `${number(fit.slope, 3)}; the confirmation p-value of r - slope x b ${pValue(h.adjusted.p)} (T ${number(h.adjusted.score)}, ` +
+        `mean ${percent(h.adjusted.mean)}); the reading's p-value, the larger of the two, ${pValue(h.p)}. At least ` +
+        `${h.minValidWindows} valid windows: ${yesNo(h.conditions.enoughWindows)}; intercept above 0: ` +
+        `${yesNo(h.conditions.positiveIntercept)}; p below 0.05 / ${c.k} = ${number(h.threshold, 4)}: ` +
+        `${yesNo(h.conditions.pBelowThreshold)}. In plain words: ${readingWords(c)}.`,
+      // PROTOCOL.md, Confirmation: "Reported alongside, not pass/fail:", item by item in the protocol's order.
+      '', `Reported alongside, not pass/fail, in the protocol's order. ${M} at default costs: ` +
+        `(1) the comparison account's own returns b on the confirmation windows put through the same confirmation ` +
+        `calculation: ${comparisonWords(comparison, resamples)}; ` +
+        `(2) the intercept ${percent(fit.intercept)} (standard error ${number(fit.seIntercept, 3)}) and slope ` +
+        `${number(fit.slope, 3)} (standard error ${number(fit.seSlope, 3)}) of r on b over ${whole(fit.n)} windows; ` +
+        `(3) the share of windows with r above 0: ${share(c.sharePositive)}; ` +
+        `(4) the worst window: ${c.worst ? `${percent(c.worst.r)} (window ${c.worst.index})` : 'n/a'}; ` +
+        `(5) the skewness of r ${number(c.skewness)} and its autocorrelation at lags 1 to 4: ` +
+        `${d.autocorrelation.map(a => `lag ${a.lag} ${number(a.value)}`).join(', ')}; ` +
+        `(6) the mean of r in ${span(first)}: ${percent(first.mean)} (${whole(first.n)} valid windows), in ${span(second)}: ` +
+        `${percent(second.mean)} (${whole(second.n)} valid windows), and over the ${whole(low.n)} of ${whole(low.of)} valid ` +
+        `windows in which b was lowest${low.n ? ` (windows ${low.windows.join(', ')})` : ''}: ${percent(low.mean)}; ` +
+        `(7) average fills per window ${number(c.meanFills, 1)} and average fees per window $${number(c.meanFees)}; ` +
+        `(8) the app's two-sided direction sign test on the forecasts pooled over the windows: ` +
         Object.entries(c.direction).map(([asset, s]) => `${asset} ${whole(s.hits)} hits, ${whole(s.misses)} misses, ` +
-          `${whole(s.flat)} flat, hit rate ${share(s.hitRate)}, p ${pValue(s.signTestP)}`).join('; ') +
-        `. Confirmation windows refused for this setting: ${c.invalidForSetting.length ? c.invalidForSetting.map(w => `${w.index} (${w.reason})`).join(', ') : 'none'}.`,
+          `${whole(s.flat)} flat, hit rate ${share(s.hitRate)}, p ${pValue(s.signTestP)}`).join('; ') + '; ' +
+        `(9) the rerun at feeBps 40: mean return ${percent(c.fee40.mean)} over ${whole(c.fee40.n)} windows, confirmation p ` +
+        `${pValue(c.fee40.p)} (its row in the table above). The comparison account's mean over this nominee's valid windows ` +
+        `is ${percent(c.meanComparison)}. Confirmation windows refused for this setting: ` +
+        `${c.invalidForSetting.length ? c.invalidForSetting.map(w => `${w.index} (${w.reason})`).join(', ') : 'none'}.`,
       '');
   }
   if (k) add('Every window\'s return, fills and fees are in `exploration.json` under `nominees`.');
 
   section(5);
   add('Every nominee is rerun window by window through an engine before it is reported; a disagreement stops the ' +
-    `study and nothing is written. Tolerance: 1e-9 relative on the final value, fills equal. ${M}: ` +
+    `study and nothing is written. Tolerance: 1e-9 relative on the final value and on the comparison account's ` +
+    `value, fills equal. ${M}: ` +
     `${code('engine.js')} (SHA-256 ${code(codeState.engine.sha256)}) equals the engine at commit ` +
     `${code(codeState.engine.referenceCommit)}: ${yesNo(codeState.engine.equalsReference)}.`, '',
     ...(k ? table(['Nominee', 'Reference it was checked against', 'Windows compared', 'Windows refused by both',
-      'Largest relative difference in final value', 'Fills equal'],
+      'Largest relative difference in final value', 'Largest relative difference in the comparison account', 'Fills equal'],
       nominees.map(({id, exactCheck: e}) => [code(id),
         `${e.reference}${e.fedHistory && !e.reference.includes('fed the history') ? ', fed the history the rule reads' : ''}`,
         whole(e.windowsCompared), whole(e.windowsRefusedByBoth), e.maxRelativeDifference.toExponential(1),
-        yesNo(e.fillsEqual)])) : [`${M}: there is no nominee to check.`]));
+        e.maxComparisonDifference.toExponential(1), yesNo(e.fillsEqual)])) : [`${M}: there is no nominee to check.`]));
 
   section(6);
   const trip = costHurdle.roundTripBps;
@@ -315,9 +415,10 @@ export function renderResults(results) {
     }));
 
   section(10);
-  add(...LIMITS.map(text => `- ${text}`), '',
-    `Two limits no test on these windows can remove (${code(protocol.file)}, "What the two tests can and cannot do"):`, '',
+  add(`Limits that no test on these windows can remove (${code(protocol.file)}, "What the tests can and cannot do"; ` +
+    'the measured tables these items and the next paragraph refer to are there, written from `research/calibration.json`):', '',
     ...TEST_LIMITS.map(text => `- ${text}`), '',
+    ...LIMITS.map(text => `- ${text}`), '',
     `${M}: this run searched ${searched} settings on ${designGrid.designWindows} design windows and ran ${k} ` +
       `nominee${k === 1 ? '' : 's'} on ${windows.length - designGrid.designWindows} confirmation windows.`);
   return `${out.join('\n')}\n`;
