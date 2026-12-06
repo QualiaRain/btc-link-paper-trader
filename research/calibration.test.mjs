@@ -1,4 +1,4 @@
-// Tests for research/calibration.mjs as amended (Amendment 2): the two tables in PROTOCOL.md are the formatter
+// Tests for research/calibration.mjs as amended (Amendments 2 and 3): the two tables in PROTOCOL.md are the formatter
 // applied to research/calibration.json, the simulated data is what the header says it is, the pass rules are the
 // protocol's, and the measurement does not depend on the number of threads. research/stats.test.mjs tests the
 // statistics themselves and the Amendment 1 measurement kept in calibration.mjs. Every random number comes from a
@@ -13,7 +13,7 @@ import {mean, sampleSd, lag1Autocorrelation, autocorrelationAt, skewness, search
 import {SEED, ROWS, TABLE_ROWS, WIDTHS, NOMINEES, COMPARISON, POWER_MEANS, DEFAULTS, QUICK, STRONG_SETTING,
   shapeOf, skewnessOf, simulatedReturns, regimeParameters, regimeStates, xoshiro128ss, datasetState, datasetRandom,
   tableStudy, tableNominee, runPart, share, measure, formatBlocks, readBlocks, replaceBlocks, parseArguments,
-  jsonText, JSON_FILE, PROTOCOL_FILE} from './calibration.mjs';
+  clusterLayout, columnsReading, COLUMN_FLAGS, jsonText, JSON_FILE, PROTOCOL_FILE} from './calibration.mjs';
 
 const near = (actual, expected, tolerance, label = '') =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label} ${actual} != ${expected} (tolerance ${tolerance})`);
@@ -42,11 +42,25 @@ test('the two tables in PROTOCOL.md are the formatter applied to calibration.jso
   assert.equal(readBlocks(protocol).power, blocks.power, 'Run node research/calibration.mjs --rewrite-protocol');
   // The file is what jsonText writes (two-space JSON, one final newline): nothing was edited by hand.
   assert.equal(readFileSync(JSON_FILE, 'utf8'), jsonText(json));
+  // Both tables carry the four search columns (Amendment 3), the rising-market row has a dash in each, and no
+  // family is said to be unmeasured.
+  const headers = ['Search, family P, H or R (3,360 settings)', 'Search, family X (2,400 settings)', 'Search, family L (720 settings)',
+    'Search, all families pooled (13,200 settings)'];
+  for (const [name, block] of Object.entries(blocks)) {
+    const header = block.split('\n')[0];
+    let at = -1;
+    for (const h of headers) { const next = header.indexOf(h, at + 1); assert.ok(next > at, `${name}: ${h}`); at = next; }
+    assert.ok(!/not measured|own widths?/.test(block), name);
+  }
+  assert.ok(blocks.power.split('\n')[0].split('|').filter(c => c.includes('and that setting scored best')).length === 4);
+  assert.ok(blocks.sizes.includes('| A rising market (bell-shaped, no timing value, 40% invested) | – | – | – | – | '));
+  assert.ok(blocks.sizes.includes('in the study window 0 is refused for every setting of families P, H, R and X'));
+  assert.ok(blocks.sizes.includes('not a separate simulated study'));
 });
 
 test('calibration.json is the default measurement, with every count, total, share and standard error', () => {
   const json = JSON.parse(readFileSync(JSON_FILE, 'utf8'));
-  // The protocol's measurement: the default sizes at the two widths the study uses, nothing from a clock.
+  // The protocol's measurement: the default sizes at the four widths the study uses, nothing from a clock.
   assert.deepEqual(json.options, {nominees: DEFAULTS.nominees, powerNominees: DEFAULTS.nominees >> 2,
     search: WIDTHS.map((width, i) => ({...width, ...DEFAULTS.search[i], powerStudies: DEFAULTS.search[i].studies >> 2})),
     confirmationResamples: 10000, readingResamples: 10000});
@@ -60,7 +74,7 @@ test('calibration.json is the default measurement, with every count, total, shar
   };
   for (const r of json.sizes) {
     isShare(r.confirmation, json.options.nominees); isShare(r.reading, json.options.nominees);
-    assert.equal(r.search.length, 2);
+    assert.equal(r.search.length, WIDTHS.length);
     r.search.forEach((c, w) => {
       assert.equal(c.settings, WIDTHS[w].settings);
       if (r.id === 'rising') assert.ok(c.applies === false && /24-window/.test(c.why));
@@ -75,6 +89,15 @@ test('calibration.json is the default measurement, with every count, total, shar
       assert.ok(c.found.count <= c.detected.count);
     });
   }
+  // Every new search column has at least as many studies as the 3,360-setting column (Amendment 3).
+  const family = json.options.search.find(w => w.settings === 3360);
+  for (const settings of [2400, 720]) {
+    const column = json.options.search.find(w => w.settings === settings);
+    assert.ok(column.studies >= family.studies && column.powerStudies >= family.powerStudies, `${settings} settings`);
+  }
+  // The reading taken for the columns (slices of the same studies) is stated in the record.
+  assert.equal(json.design.search.columns, columnsReading(json.options.search));
+  assert.match(json.design.search.columns, /not a separate simulated study/);
   // The construction of the reading column is stated in the record, as in the header.
   assert.deepEqual(json.design.reading.comparison, {mean: 6, sd: 15,
     distribution: 'normal, drawn independently for every window and independently of the rule\'s returns e (no runs, no regimes)'});
@@ -107,7 +130,12 @@ test('the eleven rows of the table, the first eight being the Amendment 1 rows',
     [old.sigma, old.sign, old.rho, old.idle]));
   assert.deepEqual(TABLE_ROWS.map(r => r.sd), [1, 1, 1, 1, Math.SQRT1_2, 1, 1, 1, 1, 1, 1]);
   assert.deepEqual(TABLE_ROWS.map(r => r.regime?.stretch ?? 0), [0, 0, 0, 0, 0, 0, 0, 0, 4, 8, 0]);
-  assert.deepEqual(WIDTHS.map(w => w.settings), [3360, 13200]);
+  // The four search columns: families P, H or R (3,360 each), X (2,400) and L (720), then all 13,200 pooled.
+  assert.deepEqual(WIDTHS.map(w => [w.name, w.settings]), [['family P, H or R', 3360], ['family X', 2400], ['family L', 720],
+    ['all families pooled', 13200]]);
+  assert.equal(3 * 3360 + 2400 + 720, 13200);
+  assert.equal(DEFAULTS.search.length, WIDTHS.length); assert.equal(QUICK.search.length, WIDTHS.length);
+  assert.equal(COLUMN_FLAGS.length, WIDTHS.length);
   assert.deepEqual({...NOMINEES}, {windows: 24, k: 5, minValidWindows: 20, resamples: 10000});
   assert.deepEqual({...COMPARISON}, {share: 0.4, mean: 6, sd: 15, ruleSd: 3});
   assert.ok(POWER_MEANS.includes(0.75));
@@ -185,6 +213,56 @@ test('the search design: clusters of 25 that correlate 0.95, shared states and i
   const plain = tableStudy('bell', 3, {settings: 60}), strong = tableStudy('bell', 3, {settings: 60, strongMean: 0.5});
   strong.forEach((series, c) => assert.deepEqual(series, c === STRONG_SETTING ? plain[c].map(v => v + 0.5) : plain[c]));
   assert.throws(() => tableStudy('rising', 0), RangeError);
+});
+
+test('families X and L (Amendment 3): 2,400 settings are 96 clusters of 25, 720 are 28 and one of 20, both the first settings of the pooled study', () => {
+  assert.deepEqual([3360, 2400, 720, 13200].map(n => clusterLayout(n)), ['134 clusters of 25 and one of 10', '96 clusters of 25',
+    '28 clusters of 25 and one of 20', '528 clusters of 25']);
+  const pooled = tableStudy('bell', 2, {settings: 13200});
+  const x = tableStudy('bell', 2, {settings: 2400}), l = tableStudy('bell', 2, {settings: 720});
+  assert.equal(x.length, 2400); assert.equal(l.length, 720);
+  assert.deepEqual(x, pooled.slice(0, 2400)); assert.deepEqual(l, pooled.slice(0, 720));
+  // X ends on a whole cluster (2,375 to 2,399); L's last cluster is settings 700 to 719, 20 of them.
+  assert.ok(correlation(x[2375], x[2399]) > 0.85 && Math.abs(correlation(x[2374], x[2375])) < 0.5);
+  assert.ok(correlation(l[700], l[719]) > 0.85 && Math.abs(correlation(l[699], l[700])) < 0.5);
+  // In the regimes and idle rows the last cluster of each width shares its states and idle windows.
+  const idle = tableStudy('idle', 0, {settings: 720});
+  assert.deepEqual(Array.from(idle[719], v => v === 0), Array.from(idle[700], v => v === 0));
+  assert.notDeepEqual(Array.from(idle[699], v => v === 0), Array.from(idle[700], v => v === 0));
+  // The power table's strong setting is inside every column's slice.
+  assert.ok(WIDTHS.every(w => STRONG_SETTING < w.settings));
+  // A part runs each width on the FIRST settings of one study: its tallies are searchAdjustedP on
+  // study.slice(0, width) of the widest study. A mean of 0.4 on setting 7 makes the counts depend on which settings
+  // are searched (the check below shows that searching the last settings instead would give other tallies).
+  const four = [{settings: 75, resamples: 100, studies: 4}, {settings: 50, resamples: 100, studies: 4}, {settings: 30, resamples: 100, studies: 4},
+    {settings: 150, resamples: 100, studies: 3}];
+  const regimes = TABLE_ROWS.indexOf(row('regimes-8'));
+  const tallies = slice => {
+    const tally = four.map(() => ({total: 0, count: 0, found: 0}));
+    for (let index = 0; index < 4; index++) {
+      const study = tableStudy('regimes-8', index, {settings: 150, strongMean: 0.4});
+      four.forEach((w, i) => {
+        if (index >= w.studies) return;
+        const result = searchAdjustedP({returns: slice(study, w.settings), eligible: Array.from({length: w.settings}, (_, c) => c), resamples: w.resamples});
+        tally[i].total++;
+        if (result.p < 0.05) { tally[i].count++; if (result.argmax === 7) tally[i].found++; }
+      });
+    }
+    return tally;
+  };
+  const expected = tallies((study, n) => study.slice(0, n));
+  assert.notDeepEqual(tallies((study, n) => study.slice(-n)), expected, 'the fixture tells first-settings slicing from last-settings slicing');
+  const all = runPart({part: 'search', row: regimes, from: 0, to: 4, mean: 0.4, widths: four});
+  assert.deepEqual(all, {part: 'search', tally: expected});
+  // The narrow columns change nothing in the others.
+  const two = runPart({part: 'search', row: regimes, from: 0, to: 4, mean: 0.4, widths: [four[0], four[3]]});
+  assert.deepEqual([all.tally[0], all.tally[3]], two.tally);
+  assert.deepEqual(all.tally[2], runPart({part: 'search', row: regimes, from: 0, to: 4, mean: 0.4, widths: [four[2]]}).tally[0]);
+  // The record's statement of that reading.
+  const reading = columnsReading(WIDTHS);
+  for (const words of ['not a separate simulated study', '720 settings are 28 clusters of 25 and one of 20', '2,400 settings are 96 clusters of 25',
+    'the same resampled windows', 'not independent samples'])
+    assert.ok(reading.includes(words), words);
 });
 
 test('the reading column: r = 0.4 b + e, e scaled to 3%, b independent normal with mean 6% and sd 15%', () => {
@@ -274,7 +352,8 @@ test('a part counts exactly the protocol\'s pass rules', () => {
 });
 
 test('measure: the same options give the same record whatever the number of threads', async () => {
-  const options = {nominees: 8, search: [{name: 'narrow', settings: 50, studies: 4, resamples: 40}, {name: 'wide', settings: 100, studies: 4, resamples: 30}]};
+  const options = {nominees: 8, search: [{name: 'narrow', settings: 50, studies: 4, resamples: 40}, {name: 'narrower', settings: 30, studies: 4, resamples: 40},
+    {name: 'wide', settings: 100, studies: 4, resamples: 30}]};
   const inline = await measure({...options, threads: 1}), threaded = await measure({...options, threads: 3});
   assert.deepEqual(threaded, inline);
   assert.equal(jsonText(threaded), jsonText(inline));
@@ -286,8 +365,9 @@ test('measure: the same options give the same record whatever the number of thre
   assert.ok(inline.power.every(p => p.confirmation.total === 2 && p.search.every(c => c.detected.total === 1)));
   const blocks = formatBlocks(inline);
   for (const r of TABLE_ROWS) assert.ok(blocks.sizes.includes(`| ${r.table} |`), r.table);
-  assert.ok(blocks.sizes.includes('| A rising market (bell-shaped, no timing value, 40% invested) | – | – |'));
-  for (const word of ['Search, narrow (50 settings)', 'Search, wide (100 settings)', '8 nominees per row', 'mean 6%', 'standard deviation 15%'])
+  assert.ok(blocks.sizes.includes('| A rising market (bell-shaped, no timing value, 40% invested) | – | – | – |'));
+  for (const word of ['Search, narrow (50 settings)', 'Search, narrower (30 settings)', 'Search, wide (100 settings)', '8 nominees per row', 'mean 6%',
+    'standard deviation 15%', 'the 30 settings are the first of the 50 and these the first of the 100'])
     assert.ok(blocks.sizes.includes(word), word);
   assert.ok(blocks.power.includes('| 0.75 |'));
   await assert.rejects(measure({nominees: 3}), RangeError);
@@ -295,22 +375,29 @@ test('measure: the same options give the same record whatever the number of thre
   await assert.rejects(measure({nominees: 8, search: []}), RangeError);
 });
 
-test('the command line: --quick runs fast and prints both tables; --write is refused with --quick or --settings', () => {
+test('the command line: --quick runs fast and prints both tables with four search columns; --write is refused with --quick or --settings', () => {
   const script = fileURLToPath(new URL('./calibration.mjs', import.meta.url));
   const started = performance.now();
   const output = execFileSync(process.execPath, [script, '--quick'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
   const elapsed = performance.now() - started;
   assert.ok(output.includes('| Independent, bell-shaped |') && output.includes('| 0.75 |'), output);
+  for (const width of WIDTHS) assert.ok(output.includes(`Search, ${width.name} (`), width.name);
   assert.ok(elapsed < 60000, `--quick took ${(elapsed / 1000).toFixed(1)} s`);
   assert.deepEqual(parseArguments(['--quick']).measurement, {nominees: QUICK.nominees, search: WIDTHS.map((w, i) => ({...w, ...QUICK.search[i]}))});
   assert.deepEqual(parseArguments([]), {mode: 'print', threads: undefined,
     measurement: {nominees: DEFAULTS.nominees, search: WIDTHS.map((w, i) => ({...w, ...DEFAULTS.search[i]}))}});
-  const custom = parseArguments(['--write', '--threads', '2', '--nominees', '100', '--pooled-studies', '9', '--resamples', '7']);
+  // The defaults: 2,000 studies per row in each family column, 800 pooled, 400 resamples each.
+  assert.deepEqual(parseArguments([]).measurement.search.map(w => [w.settings, w.studies, w.resamples]),
+    [[3360, 2000, 400], [2400, 2000, 400], [720, 2000, 400], [13200, 800, 400]]);
+  const custom = parseArguments(['--write', '--threads', '2', '--nominees', '100', '--pooled-studies', '9', '--resamples', '7',
+    '--x-studies', '11', '--l-resamples', '13', '--l-studies', '17', '--x-resamples', '19']);
   assert.equal(custom.mode, 'write'); assert.equal(custom.threads, 2); assert.equal(custom.measurement.nominees, 100);
-  assert.deepEqual(custom.measurement.search.map(w => [w.settings, w.studies, w.resamples]), [[3360, DEFAULTS.search[0].studies, 7], [13200, 9, DEFAULTS.search[1].resamples]]);
+  assert.deepEqual(custom.measurement.search.map(w => [w.settings, w.studies, w.resamples]),
+    [[3360, DEFAULTS.search[0].studies, 7], [2400, 11, 19], [720, 17, 13], [13200, 9, DEFAULTS.search[3].resamples]]);
   assert.deepEqual(parseArguments(['--settings', '300', '--studies', '10']).measurement.search, [{name: '300 settings', settings: 300, studies: 10, resamples: DEFAULTS.search[0].resamples}]);
   assert.equal(parseArguments(['--rewrite-protocol']).mode, 'rewrite');
   for (const argv of [['--write', '--quick'], ['--write', '--settings', '300'], ['--write', '--rewrite-protocol'], ['--rewrite-protocol', '--quick'],
-    ['--settings', '300', '--pooled-studies', '5'], ['--studies', '0'], ['--bogus']])
+    ['--settings', '300', '--pooled-studies', '5'], ['--settings', '300', '--x-studies', '5'], ['--settings', '300', '--l-resamples', '5'],
+    ['--studies', '0'], ['--x-studies', '-1'], ['--l-studies'], ['--bogus']])
     assert.throws(() => parseArguments(argv), Error, argv.join(' '));
 });

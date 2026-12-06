@@ -8,11 +8,9 @@
 // Simulated cash only. Nothing here trades, fetches or reads market data.
 
 // PROTOCOL.md, "What a result would and would not establish", as amended (Amendment 2: the reading beside a
-// confirmed label decides what it justifies, and the sentence about "not confirmed" is conditional). One phrase is
-// reworded: where the protocol says what a confirmed nominee would not be, its first item is written here as "not a
-// demonstrated trading advantage", because the repository's results never use the protocol's own word for it.
-// The report says so (LIMITS_REWORDED, printed under the limits and pointed to from the opening paragraph), since
-// it otherwise presents every unmeasured sentence as fixed text of the protocol.
+// confirmed label decides what it justifies, and the sentence about "not confirmed" is conditional; Amendment 3:
+// the protocol itself says "not a demonstrated trading advantage", the wording this report used to substitute with
+// a note), word for word.
 export const LIMITS = Object.freeze([
   'A confirmed nominee means only that one setting, chosen on 2020 to 2023, also had a positive mean modeled return ' +
     'on 2023 to 2025 at these cost assumptions. If the buy-and-hold reading beside it is *no*, that return cannot be ' +
@@ -27,9 +25,6 @@ export const LIMITS = Object.freeze([
     'reported with the same prominence.',
   'Simulated cash only. No orders, keys, wallets or real-money path exist or are added.',
 ]);
-export const LIMITS_REWORDED = 'One phrase in the paragraph above is not word for word: where the protocol names what a ' +
-  'confirmed nominee with the reading *yes* would not be, its first item is written here as "not a demonstrated ' +
-  'trading advantage" in place of the protocol\'s own two-word phrase, which this report does not use.';
 // PROTOCOL.md, "What the tests can and cannot do": its list under "Limits that no test on these windows can remove:"
 // (Amendment 2 added Regimes and rewrote Low power), word for word.
 export const TEST_LIMITS = Object.freeze([
@@ -166,7 +161,7 @@ export function renderResults(results) {
     'which every number below is taken. **This is exploration, not evidence.** It can nominate a setting for a ' +
     'pre-registered held-out test; it cannot establish that any rule makes money. Simulated cash only: no orders, ' +
     `keys or wallets exist. A number labelled ${M} was produced by this run; all other text is fixed by ` +
-    `${code(protocol.file)}, except one reworded phrase that the last section points out.`);
+    `${code(protocol.file)}.`);
 
   section(0);
   const rows = data.rows, first = Object.values(data.firstClose).filter(Boolean).sort()[0];
@@ -264,7 +259,8 @@ export function renderResults(results) {
     '', '- The search-adjusted p-value answers: how often would the best of this many settings look this good if none ' +
       'had a positive mean? It is reported with the nominees, not used as a gate. How often it passes simulated ' +
       `no-skill data is in ${code(protocol.file)}, "What the tests can and cannot do", measured there at the widths the ` +
-      'protocol quotes for this search (3,360 and 13,200 settings) and written from `research/calibration.json`.',
+      'study searches (each family alone, 3,360, 2,400 and 720 settings, and all 13,200 pooled) and written from ' +
+      '`research/calibration.json`.',
     '- Settings whose design returns are identical window for window count once. The ten considered are therefore ' +
       'distinct; fewer than ten means the family had fewer distinct eligible settings.',
     ...Object.entries(families).map(([family, f]) => {
@@ -423,7 +419,6 @@ export function renderResults(results) {
     'the measured tables these items and the next paragraph refer to are there, written from `research/calibration.json`):', '',
     ...TEST_LIMITS.map(text => `- ${text}`), '',
     ...LIMITS.map(text => `- ${text}`), '',
-    LIMITS_REWORDED, '',
     `${M}: this run searched ${searched} settings on ${designGrid.designWindows} design windows and ran ${k} ` +
       `nominee${k === 1 ? '' : 's'} on ${windows.length - designGrid.designWindows} confirmation windows.`);
   return `${out.join('\n')}\n`;

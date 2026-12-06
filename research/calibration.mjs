@@ -8,7 +8,8 @@
 // same options write the same file. Nothing here places or models an order.
 //
 //   node research/calibration.mjs [--write | --rewrite-protocol] [--quick] [--threads T] [--nominees N]
-//                                 [--studies N] [--resamples R] [--pooled-studies N] [--pooled-resamples R]
+//                                 [--studies N] [--resamples R] [--x-studies N] [--x-resamples R]
+//                                 [--l-studies N] [--l-resamples R] [--pooled-studies N] [--pooled-resamples R]
 //                                 [--settings S]
 //
 //   (no option)          the default measurement below; prints both tables and writes nothing.
@@ -22,37 +23,57 @@
 //   --threads T          worker threads (default: up to 4). No figure depends on T.
 //   --nominees N         simulated nominees per row for the two 24-window columns (default 20,000). The power table
 //                        uses N / 4 (rounded down).
-//   --studies N          simulated studies per row for the one-family search column, 3,360 settings (default 2,000).
+//   --studies N          simulated studies per row for the search column of family P, H or R, 3,360 settings
+//                        (default 2,000).
 //   --resamples R        resamples per study in that column (default 400; the protocol's study uses 10,000).
+//   --x-studies N        studies per row for the family X column, 2,400 settings (default 2,000).
+//   --x-resamples R      resamples per study in that column (default 400).
+//   --l-studies N        studies per row for the family L column, 720 settings (default 2,000).
+//   --l-resamples R      resamples per study in that column (default 400).
 //   --pooled-studies N   studies per row for the pooled search column, 13,200 settings (default 800).
 //   --pooled-resamples R resamples per study in that column (default 400).
 //                        The power table uses a quarter of each column's studies (rounded down).
-//   --settings S         one search column at S settings in place of the two (print only), e.g. another width.
+//   --settings S         one search column at S settings in place of the four (print only), e.g. another width.
 //
 // Cost of the default measurement, measured on this machine (4 cores, Node 22): about 2.6 to 2.9 ns per setting x
 // window x resample in the search, 2.3 ms per confirmation p-value and 2.5 ms per buy-and-hold reading (10,000 resamples
-// each), about 0.1 s to simulate a 13,200-setting study. The default measurement that wrote calibration.json took
-// 43.7 minutes on four cores (with other work on the machine). The pooled column has fewer studies than the
-// one-family column for that reason alone (see below).
+// each), about 0.1 s to simulate a 13,200-setting study. The default measurement that wrote calibration.json (with
+// the X and L columns of Amendment 3) took 44.9 minutes on four cores; Amendment 2's, without them, took 43.7 with
+// other work on the machine. The pooled column has fewer studies than the family columns for that reason alone.
 //
 // THE TESTS MEASURED, as the protocol defines them and research/stats.mjs computes them:
 //   Search columns      searchAdjustedP over every setting of a simulated study (every setting is eligible: every
 //                       simulated setting has 50 valid windows and at most half of them without a trade), with the
 //                       protocol's fixed resampling seed 20261118 for every study, as the study uses it. A study
-//                       passes when p < 0.05. Two widths, the two Amendment 2 names ("at the widths the study uses
-//                       (3,360 and 13,200)"): 3,360 settings (one family, P, H or R) and 13,200 (all families
-//                       pooled). The study also reports a search-adjusted p-value for family X (2,400 settings) and
-//                       family L (720); neither width is measured here. Both columns run on the same simulated study: its
-//                       first 3,360 settings are the one family, as a family is part of the pool, and both draw the
-//                       same resampled windows because searchAdjustedP's draws depend only on the seed and the
-//                       number of windows. Studies beyond the pooled column's count simulate 3,360 settings only;
-//                       the generator is sequential, so those are the same 3,360 settings a wider study would hold.
+//                       passes when p < 0.05. Four widths, every width at which the study reports a search-adjusted
+//                       p-value (Amendment 3 added the two family widths Amendment 2 left unmeasured): 3,360 settings
+//                       (family P, H or R, which have that many each), 2,400 (family X), 720 (family L) and 13,200
+//                       (all families pooled), in that order. Every column draws the same resampled windows because
+//                       searchAdjustedP's draws depend only on the seed and the number of windows.
+//                       READING TAKEN (Amendment 3): the X and L columns are SLICES of the same simulated studies as
+//                       the other two columns, not separate simulated studies. Study i of a row is one simulated
+//                       series of settings; the 720-setting column searches its first 720 settings, the 2,400 its
+//                       first 2,400, the 3,360 its first 3,360 and the pooled column all 13,200. The generator is
+//                       sequential, so a study simulated at 3,360 settings (beyond the pooled column's count) holds
+//                       exactly the first 3,360 settings a wider one would. In the simulated design every cluster is
+//                       independent and alike, so which settings a family occupies does not matter, only how many
+//                       there are and how they fall into clusters: from the start of a study, 2,400 settings are 96
+//                       clusters of 25 and 720 are 28 clusters of 25 and one of 20 (as 3,360 are 134 and one of 10).
+//                       The power table's strong setting (setting 7) is in every slice. Chosen because each new
+//                       column then has as many studies as the 3,360 column (2,000 per row, 500 per mean in the power
+//                       table) for the search alone, with no new simulated data, and because the four columns already
+//                       measured (Amendment 2) reproduce exactly: same studies, same seeds, same counts. A
+//                       consequence: the four search columns are not independent samples of one another. Each cell's
+//                       standard error is right for that cell; a difference between two columns of one row is
+//                       measured on paired studies.
 //                       READING TAKEN: 50 valid windows for every simulated setting, as the protocol's own sentence
 //                       on this design says ("clusters of 25 near-identical settings over 50 windows"). In the study
 //                       window 0 is refused for every setting of families P, H, R and X ("those families have at
 //                       most 49 design windows", PROTOCOL.md, Windows), and Reading 7 keeps it as a column a
 //                       resample can draw that adds nothing. So for 4 of the 5 families the simulated design has
-//                       one window more than the study's; the footnote under the table says so.
+//                       one window more than the study's (every setting of the 3,360 and 2,400 columns, and 12,480
+//                       of the pooled column's 13,200; family L's 720 have all 50 in the study too); the footnote
+//                       under the table says so.
 //   Confirmation column confirmationP with its 10,000 resamples and the protocol's seed, on one simulated nominee
 //                       over 24 windows. It passes as the protocol's "confirmed at default costs" does with k = 5
 //                       nominees: at least 20 valid windows (all 24 are valid here), mean > 0 and p < 0.05 / 5.
@@ -96,10 +117,10 @@
 //                    in the market. Only the two 24-window columns apply (the protocol defines this row as "that
 //                    same simulated rule"); its search cells are "does not apply" in the json and a dash in the table.
 // The search design (every row but the last): a study is `settings` series over 50 windows in clusters of 25
-// near-identical settings (3,360 = 134 clusters of 25 and one of 10; 13,200 = 528 clusters of 25). Clusters are
-// independent. Within a cluster each setting's driver is sqrt(0.95) x (the cluster's driver) + sqrt(0.05) x (its
-// own driver), each driver the row's process above, so two settings of a cluster correlate about 0.95; a cluster's
-// idle windows are shared. In the regimes rows a cluster shares its states and the noise is mixed so that two
+// near-identical settings (3,360 = 134 clusters of 25 and one of 10; 2,400 = 96 clusters of 25; 720 = 28 clusters of
+// 25 and one of 20; 13,200 = 528 clusters of 25). Clusters are independent. Within a cluster each setting's driver
+// is sqrt(0.95) x (the cluster's driver) + sqrt(0.05) x (its own driver), each driver the row's process above, so
+// two settings of a cluster correlate about 0.95; a cluster's idle windows are shared. In the regimes rows a cluster shares its states and the noise is mixed so that two
 // settings of a cluster again correlate exactly 0.95: noise = sqrt(c) x (the cluster's) + sqrt(1 - c) x (its own)
 // with c = (0.95 - a^2) / (1 - a^2).
 // The confirmation design: one nominee's returns e over 24 windows, the row's process above.
@@ -111,8 +132,8 @@
 // regimes. The confirmation column tests e itself in every row but the last; in the last it tests r as it is.
 // The power table ("How often a real mean is found"): the bell row's own simulated data, with a true mean of 0.25,
 // 0.5, 0.75 or 1 standard deviations added to every window of setting 7 (the eighth setting of the first cluster,
-// inside the one family) of each study, and to every window of each nominee. "Found" also needs that setting to
-// hold the best score, so the search would point at it.
+// inside every search column's slice) of each study, and to every window of each nominee. "Found" also needs that
+// setting to hold the best score, so the search would point at it.
 //
 // RANDOM NUMBERS. Each simulated dataset has its own generator: xoshiro128** (128-bit state, period 2^128 - 1)
 // started from a state hashed from (SEED, purpose 'study' or 'nominee', the row's id, the dataset's index); see
@@ -171,17 +192,42 @@ export const TABLE_ROWS = Object.freeze([
     'Regimes (0.2), stretches of 8 windows on average'),
   tableRow('rising', {label: 'A rising market'}, 'A rising market (bell-shaped, no timing value, 40% invested)', {rising: true}),
 ]);
+// The search columns, in the order the tables print them: the families from the widest to the narrowest, then all
+// of them pooled. Every column searches the first `settings` settings of the same simulated studies (header).
 export const WIDTHS = Object.freeze([
-  Object.freeze({name: 'one family', settings: 3360}),
+  Object.freeze({name: 'family P, H or R', settings: 3360}),
+  Object.freeze({name: 'family X', settings: 2400}),
+  Object.freeze({name: 'family L', settings: 720}),
   Object.freeze({name: 'all families pooled', settings: 13200}),
 ]);
 export const NOMINEES = Object.freeze({windows: 24, k: 5, minValidWindows: 20, resamples: 10000});
 export const COMPARISON = Object.freeze({share: 0.4, mean: 6, sd: 15, ruleSd: 3});   // percent per window
 export const POWER_MEANS = Object.freeze([0.25, 0.5, 0.75, 1]);   // standard deviations per window
+// Studies and resamples per search column, in the order of WIDTHS.
 export const DEFAULTS = Object.freeze({nominees: 20000, search: Object.freeze([
+  Object.freeze({studies: 2000, resamples: 400}), Object.freeze({studies: 2000, resamples: 400}),
   Object.freeze({studies: 2000, resamples: 400}), Object.freeze({studies: 800, resamples: 400})])});
 export const QUICK = Object.freeze({nominees: 120, search: Object.freeze([
+  Object.freeze({studies: 8, resamples: 100}), Object.freeze({studies: 8, resamples: 100}),
   Object.freeze({studies: 8, resamples: 100}), Object.freeze({studies: 4, resamples: 50})])});
+// How `settings` settings fall into clusters from the start of a study, e.g. '28 clusters of 25 and one of 20'.
+export function clusterLayout(settings, size = SEARCH.clusterSize) {
+  const whole = Math.floor(settings / size), rest = settings % size;
+  return [whole ? `${thousands(whole)} cluster${whole === 1 ? '' : 's'} of ${size}` : '', rest ? `${whole ? 'one' : 'a cluster'} of ${rest}` : '']
+    .filter(Boolean).join(' and ');
+}
+// The reading taken for the search columns (header, Amendment 3), as the record states it.
+export function columnsReading(search) {
+  const widths = [...new Set(search.map(w => w.settings))].sort((a, b) => a - b), widest = widths.at(-1);
+  return `Every search column searches the first settings of the same simulated studies: study i of a row is one ` +
+    `series of settings, simulated as wide as the widest column that uses it (${thousands(widest)} settings at most)` +
+    (widths.length > 1 ? `, and the column${widths.length > 2 ? 's' : ''} of ${listing(widths.slice(0, -1).map(thousands))} settings ` +
+      `search${widths.length > 2 ? '' : 'es'} its first ${listing(widths.slice(0, -1).map(thousands))}` : '') +
+    `. A family's column is therefore a slice of the simulated studies, not a separate simulated study. From the start of a ` +
+    `study, ${listing(widths.map(n => `${thousands(n)} settings are ${clusterLayout(n)}`))}. Every column draws the same ` +
+    `resampled windows. The columns are therefore not independent samples of one another: each cell's standard error ` +
+    `is right for that cell, and two columns of one row are measured on the same studies.`;
+}
 const SEARCH_LEVEL = 0.05;
 const NOT_APPLICABLE = 'The protocol defines this row for the two 24-window columns only ("the same simulated rule", ' +
   'one nominee held 40% in a rising market); the search columns have no comparison account and were not simulated for it.';
@@ -479,7 +525,8 @@ export async function measure({nominees = DEFAULTS.nominees, search = WIDTHS.map
     design: {
       search: {windows: SEARCH.windows, clusterSize: SEARCH.clusterSize, correlationWithinCluster: SEARCH.correlation,
         level: SEARCH_LEVEL, eligible: 'every setting', passes: 'searchAdjustedP p < 0.05',
-        widths: 'the first settings of a wider study are the narrower study; every width draws the same resampled windows'},
+        widths: 'the first settings of a wider study are the narrower study; every width draws the same resampled windows',
+        columns: columnsReading(search)},
       confirmation: {windows: NOMINEES.windows, k: NOMINEES.k, level: 0.05 / NOMINEES.k, minValidWindows: NOMINEES.minValidWindows,
         passes: 'at least 20 valid windows, mean > 0 and confirmationP p < 0.05 / k'},
       reading: {windows: NOMINEES.windows, k: NOMINEES.k, level: 0.05 / NOMINEES.k, minValidWindows: NOMINEES.minValidWindows, passes: 'buyAndHoldReading says yes',
@@ -529,12 +576,41 @@ const listing = items => (items.length < 2 ? items.join('') : `${items.slice(0, 
 export function formatBlocks(json) {
   const {options, design, sizes, power} = json, search = options.search;
   const percentOf = value => `${+(100 * value).toFixed(2)}%`;
-  const searchHeader = width => `Search, ${width.name} (${thousands(width.settings)} settings)`;
+  // A name that already gives the width ("300 settings", from --settings) is not followed by it again.
+  const searchHeader = width => (/ settings$/.test(width.name) ? `Search, ${width.name}` : `Search, ${width.name} (${thousands(width.settings)} settings)`);
   const regimes = sizes.filter(row => row.regime), runs = sizes.filter(row => /^runs/.test(row.id));
   const lag1 = rows => listing(rows.map(row => row.meanLag1OfTested.toFixed(3)));
-  const studies = key => listing(search.map(w => `${thousands(w[key])} at ${thousands(w.settings)} settings (${thousands(w.resamples)} resamples each)`));
-  // The study reports a search-adjusted p-value per family and pooled; the widths of X and L are named when unmeasured.
-  const unmeasured = [['X', 2400], ['L', 720]].filter(([, settings]) => !search.some(w => w.settings === settings));
+  // Studies per search column, e.g. '2,000 at each of 3,360, 2,400 and 720 settings and 800 at 13,200 settings (400
+  // resamples each)': consecutive columns with the same counts are named together.
+  const studies = key => {
+    const groups = [];
+    for (const w of search) {
+      const last = groups.at(-1);
+      if (last && last.count === w[key] && last.resamples === w.resamples) last.settings.push(w.settings);
+      else groups.push({count: w[key], resamples: w.resamples, settings: [w.settings]});
+    }
+    const oneResampling = groups.every(g => g.resamples === groups[0].resamples);
+    const resampled = g => ` (${thousands(g.resamples)} resamples each)`;
+    return listing(groups.map(g => `${thousands(g.count)} at ${g.settings.length > 1 ? 'each of ' : ''}` +
+      `${listing(g.settings.map(thousands))} settings${oneResampling ? '' : resampled(g)}`)) + (oneResampling ? resampled(groups[0]) : '');
+  };
+  // Every column searches the first settings of the same studies (header, Amendment 3): narrowest to widest.
+  const nested = [...new Set(search.map(w => w.settings))].sort((a, b) => a - b);
+  const clusters = n => `${thousands(Math.floor(n / design.search.clusterSize))}` +
+    `${n % design.search.clusterSize ? ` and one of ${n % design.search.clusterSize}` : ''} in ${thousands(n)}`;
+  const slices = nested.length < 2 ? '' : ` Every search column searches the first settings of the same simulated ` +
+    `studies, so a family's column is a slice of them, not a separate simulated study: the ${thousands(nested[0])} ` +
+    `settings are the first of the ${thousands(nested[1])}` +
+    nested.slice(2).map((n, i) => `${i === nested.length - 3 ? ' and' : ','} these the first of the ${thousands(n)}`).join('') +
+    ` (clusters of ${design.search.clusterSize} from the start of a study: ${listing(nested.map(clusters))}), and all ` +
+    `draw the same resampled windows, as in the study. The columns are therefore not independent samples of one another.`;
+  // A column with fewer studies than the most: say why (its cost), against the widest column with the most.
+  const most = Math.max(...search.map(w => w.studies)), fewer = search.filter(w => w.studies < most);
+  const reference = search.filter(w => w.studies === most).reduce((a, b) => (b.settings > a.settings ? b : a));
+  const times = n => ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n - 1] ?? thousands(n);
+  const cost = fewer.length === 1 && fewer[0].settings > reference.settings
+    ? ` The ${thousands(fewer[0].settings)}-setting column has fewer studies only because each costs about ` +
+      `${times(Math.round(fewer[0].settings / reference.settings))} times as much as one at ${thousands(reference.settings)}.` : '';
   const sizesBlock = [
     ...tableLines(['Simulated window returns', ...search.map(searchHeader),
       `Confirmation (${design.confirmation.windows} windows)`, `Buy-and-hold reading (${design.reading.windows} windows)`],
@@ -546,14 +622,7 @@ export function formatBlocks(json) {
       `${design.search.level}, every setting eligible and every setting with all ${design.search.windows} windows valid ` +
       `(in the study window 0 is refused for every setting of families P, H, R and X, which have at most ` +
       `${design.search.windows - 1}).` +
-      (unmeasured.length ? ` ${listing(unmeasured.map(([family, settings]) => `${family} (${thousands(settings)} settings)`))
-        .replace(/^/, unmeasured.length > 1 ? 'Families ' : 'Family ')} ${unmeasured.length > 1 ? 'are' : 'is'} not ` +
-        `measured at ${unmeasured.length > 1 ? 'their own widths' : 'its own width'}.` : '') +
-      (search.length > 1 ? ` The ${thousands(search[0].settings)} settings are the first of the ` +
-        `${thousands(search.at(-1).settings)}, and both draw the same resampled windows, as in the study.` : '') +
-      ` ` +
-      (search.length > 1 && search[1].studies < search[0].studies
-        ? `The wider column has fewer studies only because each costs about four times as much. ` : '') +
+      slices + cost + ` ` +
       `The protocol's study uses 10,000 resamples. ` +
       `Confirmation and reading: ${thousands(options.nominees)} nominees per row, one setting over ` +
       `${design.confirmation.windows} windows each, ${thousands(options.confirmationResamples)} resamples, k = ` +
@@ -590,7 +659,7 @@ export function formatBlocks(json) {
     '',
     wrap(`Each cell is a percentage ± its standard error. Independent bell-shaped returns: the first row's own simulated ` +
       `studies and nominees, with the mean added to every window of one setting (in the search, the eighth setting of ` +
-      `the first cluster). Search: ${studies('powerStudies')} per mean; "scored best" also needs that setting to hold ` +
+      `the first cluster, in every column). Search: ${studies('powerStudies')} per mean; "scored best" also needs that setting to hold ` +
       `the highest score, so that the search would point at it. Confirmation: ${thousands(options.powerNominees)} ` +
       `nominees per mean, passing as in the table above.`),
   ].join('\n');
@@ -839,8 +908,13 @@ export function writeProtocol(json, file = PROTOCOL_FILE) {
   return after !== before;
 }
 
+// The options that set a search column's studies and resamples, in the order of WIDTHS.
+export const COLUMN_FLAGS = Object.freeze([['studies', 'resamples'], ['x-studies', 'x-resamples'], ['l-studies', 'l-resamples'],
+  ['pooled-studies', 'pooled-resamples']].map(pair => Object.freeze(pair)));
+if (COLUMN_FLAGS.length !== WIDTHS.length) throw new Error('Every search column needs its two options');
+
 const USAGE = 'Usage: node research/calibration.mjs [--write | --rewrite-protocol] [--quick] [--threads T] [--nominees N] ' +
-  '[--studies N] [--resamples R] [--pooled-studies N] [--pooled-resamples R] [--settings S]';
+  `${COLUMN_FLAGS.map(([studies, resamples]) => `[--${studies} N] [--${resamples} R]`).join(' ')} [--settings S]`;
 
 // Command-line options -> {mode: 'print' | 'write' | 'rewrite', threads, measurement: options for measure()}.
 export function parseArguments(argv) {
@@ -855,20 +929,22 @@ export function parseArguments(argv) {
     if (flag === '--write') mode = mode === 'print' ? 'write' : 'both';
     else if (flag === '--rewrite-protocol') mode = mode === 'print' ? 'rewrite' : 'both';
     else if (flag === '--quick') quick = true;
-    else if (['--threads', '--nominees', '--studies', '--resamples', '--pooled-studies', '--pooled-resamples', '--settings'].includes(flag))
+    else if (['threads', 'nominees', 'settings', ...COLUMN_FLAGS.flat()].map(name => `--${name}`).includes(flag))
       given[flag.slice(2)] = number();
     else throw new Error(`Unknown option ${flag}. ${USAGE}`);
   }
   if (mode === 'both') throw new Error('--write and --rewrite-protocol do not go together');
   if (mode === 'write' && (quick || given.settings)) throw new Error('--write records the protocol\'s measurement: it is refused with --quick or --settings');
   if (mode === 'rewrite' && Object.keys(given).length + quick > 0) throw new Error('--rewrite-protocol measures nothing and takes no other option');
+  if (given.settings && COLUMN_FLAGS.slice(1).flat().some(name => given[name]))
+    throw new Error('--settings measures one search column: use --studies and --resamples');
   const base = quick ? QUICK : DEFAULTS;
   const search = given.settings
     ? [{name: `${thousands(given.settings)} settings`, settings: given.settings, studies: given.studies ?? base.search[0].studies, resamples: given.resamples ?? base.search[0].resamples}]
-    : WIDTHS.map((width, i) => ({...width, ...base.search[i],
-      ...(given[i ? 'pooled-studies' : 'studies'] ? {studies: given[i ? 'pooled-studies' : 'studies']} : {}),
-      ...(given[i ? 'pooled-resamples' : 'resamples'] ? {resamples: given[i ? 'pooled-resamples' : 'resamples']} : {})}));
-  if (given.settings && (given['pooled-studies'] || given['pooled-resamples'])) throw new Error('--settings measures one search column: use --studies and --resamples');
+    : WIDTHS.map((width, i) => {
+      const [studies, resamples] = COLUMN_FLAGS[i];
+      return {...width, ...base.search[i], ...(given[studies] ? {studies: given[studies]} : {}), ...(given[resamples] ? {resamples: given[resamples]} : {})};
+    });
   return {mode, threads: given.threads, measurement: {nominees: given.nominees ?? base.nominees, search}};
 }
 

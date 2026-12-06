@@ -277,7 +277,7 @@ const noSpreadBound = (largest, m) => 2 * m * (ZERO_SPREAD * largest) ** 2;
 // Each resample draws as many window indices as there are columns, with replacement, ONE draw shared by every
 // setting: window = floor(u * columns) for consecutive u from a single mulberry32(seed) stream, resample after
 // resample. The draws do not depend on returns or eligible, so two calls with the same seed and column count
-// (one family, then all families pooled) see the same resampled windows.
+// (each family, then all families pooled) see the same resampled windows.
 // In each resample, for every eligible setting: mean*, sd* (n - 1 denominator) and m* over the drawn windows
 // that are valid for it, counted as often as drawn; the setting is skipped in that resample when m* < 2 or sd*
 // is 0; its statistic is (mean* - mean(c)) / (sd* / sqrt(m*)), with mean(c) the full-sample mean. The
@@ -287,7 +287,7 @@ const noSpreadBound = (largest, m) => 2 * m * (ZERO_SPREAD * largest) ** 2;
 // result is observedMax -Infinity, argmax -1, p 1. p is a plain share (no +1): 0 means below 1 / resamples.
 //
 // How often this p-value falls below 0.05 when no setting has a positive mean is measured, not assumed:
-// research/calibration.mjs, and PROTOCOL.md "What the two tests can and cannot do".
+// research/calibration.mjs, and PROTOCOL.md "What the tests can and cannot do".
 //
 // Cost: about 1.5 ns per setting x column x resample on typed arrays (about 10 s for 13,200 x 50 x 10,000).
 export function searchAdjustedP({returns, eligible, resamples = 10000, seed = 20261118}) {

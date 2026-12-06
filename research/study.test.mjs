@@ -25,7 +25,7 @@ import {FAMILIES, AXES, familySettings, allSettings, neighbours, DEFAULT_SETTING
 import {runStudy, summaryText, prepareWindows, runDesignGrid, scoreRows, scoreDesign, nominateFamily, confirmationLabel,
   confirmNominees, comparisonReturns, comparisonRow, descriptiveFigures, COMPARISON_CARRIER, compareExact, exactCheck, costHurdle,
   codeState, READINGS, FURTHER_READINGS, MODULES, REFERENCE_ENGINE, REFERENCES, referenceFor, feedsHistory} from './study.mjs';
-import {renderResults, pValue, labelWithReading, READING_WORDS, LIMITS, LIMITS_REWORDED, TEST_LIMITS, SECTIONS} from './report.mjs';
+import {renderResults, pValue, labelWithReading, READING_WORDS, LIMITS, TEST_LIMITS, SECTIONS} from './report.mjs';
 import {gridTask, engineTask} from './study-worker.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -1092,12 +1092,13 @@ test('the record carries the protocol\'s nine Readings word for word, further re
   // A further reading the protocol now states itself is gone: Reading 7 says how an invalid window enters the
   // statistics, so no further reading speaks of adjacency or of drawing a low-coverage window.
   assert.ok(FURTHER_READINGS.every(text => !/adjacen|Reading 7 in the statistics/.test(text)));
-  // "What a result would and would not establish", with the one phrase the report rewords.
+  // "What a result would and would not establish", word for word (Amendment 3: the protocol itself now says "not a
+  // demonstrated trading advantage", so the report quotes it without rewording any phrase).
   const limits = protocol.split('## What a result would and would not establish')[1].split('## Amendments')[0].trim().split(/\n\n/).map(joined);
-  const reworded = limits.map(text => text.replace(`not a trading ${'ed' + 'ge'}`, 'not a demonstrated trading advantage'));
-  assert.notDeepEqual(reworded, limits);
-  assert.deepEqual([...LIMITS], reworded);
+  assert.deepEqual([...LIMITS], limits);
   assert.equal(LIMITS.length, 2);
+  assert.ok(LIMITS[0].includes('nothing more: not a demonstrated trading advantage, not executable fills, not future profit.'));
+  assert.doesNotMatch(limits.join(' '), RESERVED);
   // Amendment 2: the sentence about "not confirmed" is conditional in the protocol, and so in the report's copy.
   assert.ok(LIMITS[0].includes('If nothing is confirmed, that finding is bounded the same way') && !LIMITS[0].includes('"Not confirmed" is bounded'));
   // "Limits that no test on these windows can remove:", three items, up to the power table's heading.
@@ -1209,11 +1210,10 @@ test('RESULTS.md: every required section in order, the dry-run banner first, and
   // The protocol's limits refer to its measured tables ("measured above", "the table below"): the report says where they are.
   assert.ok(limits.includes('Limits that no test on these windows can remove (`research/PROTOCOL.md`, "What the tests can and cannot do"; ') &&
     limits.indexOf(`- ${TEST_LIMITS[2]}`) < limits.indexOf(`- ${LIMITS[0]}`));
-  // The one reworded phrase is disclosed under the limits, and the opening paragraph, which presents every unmeasured
-  // sentence as fixed text of the protocol, points to it.
-  assert.ok(limits.indexOf(`\n${LIMITS_REWORDED}\n`) > limits.indexOf(`- ${LIMITS[1]}`));
-  assert.ok(LIMITS_REWORDED.includes('"not a demonstrated trading advantage"') && LIMITS[0].includes('not a demonstrated trading advantage'));
-  assert.ok(report.split('## ')[0].includes('all other text is fixed by `research/PROTOCOL.md`, except one reworded phrase that the last section points out.'));
+  // Amendment 3: the protocol's limits are quoted word for word, so nothing is flagged as reworded, and the opening
+  // paragraph presents every unmeasured sentence as fixed text of the protocol without an exception.
+  assert.ok(LIMITS[0].includes('not a demonstrated trading advantage') && !/reworded|not word for word/.test(report));
+  assert.ok(report.split('## ')[0].includes('all other text is fixed by `research/PROTOCOL.md`.\n'));
 
   // Wording. Every number the run produced is labelled Measured: outside the Readings and the limits, a line of
   // prose that holds a digit says Measured or is fixed text of the protocol (headings, the legend of a table),

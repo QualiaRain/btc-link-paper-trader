@@ -10,7 +10,7 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 
 | File | What it is |
 |---|---|
-| [`PROTOCOL.md`](PROTOCOL.md) | The rules, fixed before any data: which candles, which 13,200 settings, how a setting is chosen on 2020 to 2023 and checked once on 2023 to 2025, and what a result would and would not establish. Amended twice, both times before any data; every change is listed with its reason at the end |
+| [`PROTOCOL.md`](PROTOCOL.md) | The rules, fixed before any data: which candles, which 13,200 settings, how a setting is chosen on 2020 to 2023 and checked once on 2023 to 2025, and what a result would and would not establish. Amended three times, each time before any data; every change is listed with its reason at the end |
 | `fetch-candles.mjs`, `dataset.mjs` | Downloads Coinbase one-minute candles for BTC-USD and LINK-USD into `.research-data/` (ignored by git), keeping a receipt for every response. Refuses anything from `2025-09-30T00:00Z` on, with no override: that range is reserved for a held-out test |
 | `fastsim.mjs`, `engine-run.mjs`, `holdthrough-oracle.mjs` | A fast simulator for the search, and the runners that replay every nominee through the app's own `engine.js` |
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
@@ -87,8 +87,9 @@ Every number below comes from synthetic prices or the bundled sample.
 - The fetcher's range guard held under attack: odd dates, look-alike hosts, flags, environment variables,
   redirects.
 - Independent verification found real defects, all before any data: a selection test that passed far too often
-  with nothing to find, a table describing the tests that was too optimistic, and a study that accepted an
-  incomplete candle store. Each is recorded with its fix under "Amendments" in the protocol.
+  with nothing to find, a table describing the tests that was too optimistic, a study that accepted an incomplete
+  candle store, and sentences about the tests that their committed measurement did not support. Each is recorded
+  with its fix under "Amendments" in the protocol.
 
 What was not checked: the live exchange (rate limits, whether every 2020 to 2025 candle passes validation), and
 anything about real prices.
