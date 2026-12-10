@@ -9,7 +9,8 @@
 > nothing in the held-out range may be fetched, read or simulated, apart from the bundled sample
 > (`data/sample.json`, inside window H13), which the app and `npm run test:research` read and simulate on.
 > Freezing is not a result. Reviewed once by three independent agents (gaming, statistics, implementability) before
-> this version; their 23 confirmed findings are all addressed here.
+> this version, which responds to their 23 confirmed findings; a second review rechecked it and its ten further
+> findings are addressed too.
 
 ## The question
 
@@ -24,12 +25,13 @@ are added, whatever the outcome.
 `R-h5-l10-b160-s0` from `research/results/exploration.json` at commit `6fbfbc3`, exactly as the exploration ran it:
 the app's rule with the forecast reversed (`prediction = anchor × exp(−drift)`, `research/PROTOCOL.md`, family R).
 
-In plain words: every 5 minutes it measures the drift over the last 10 one-minute observations, flips its sign,
-and buys an asset only if that reversed forecast clears the round-trip costs plus a 160 bps buffer. The drift is
-scaled from the elapsed time to 5 minutes, so at default costs that means a fall of about 3.4% or more across the
-last ten one-minute observations (more when minutes are missing). It sells at the next decision, 5 minutes later.
-In the exploration it made about 2.4 round trips per 28-day window in the confirmation set (2023 to 2025; 7 of 24
-windows had none) and about 10 in the design set (2020 to 2023), where a few volatile windows had dozens.
+In plain words: every 5 minutes it measures the drift from the observation ten rows back to the latest one (normally
+ten minutes), flips its sign, and buys an asset only if that reversed forecast clears the round-trip costs plus a
+160 bps buffer. The drift is scaled from the elapsed time to 5 minutes, so at default costs that means a fall of
+about 3.4% or more over those ten minutes (more when minutes are missing, since the drift is scaled by the elapsed
+time). It sells at the next decision, 5 minutes later. In the exploration it made about 2.4 round trips per 28-day
+window in the confirmation set (2023 to 2025; 7 of 24 windows had none) and about 10 in the design set (2020 to
+2023), where two volatile windows had 144 and 75.
 
 The pinned object, what gets hashed at freeze (fields as `research/fastsim.mjs` `simulate()` reads them; costs as
 `research/settings.mjs` `COSTS.default`):
@@ -45,11 +47,15 @@ the LF after the final `}`, excluding the fence lines, with LF line endings and 
 constants the protocol fixes (`maxQuoteAgeMs`, `maxOutcomeLatenessMs` 30,000, no drawdown or daily-loss limit, no
 cash yield) stay fixed.
 
-**The run reads the setting from here and nowhere else.** S's run command reads the setting and costs from the
-JSON fence of S's `research/HELDOUT_CONTRACT.md`, recomputes the hash, and refuses to run unless the hash equals
-the Stage A record and the fields equal the `R-h5-l10-b160-s0` nominee in `research/results/exploration.json`
-(apart from `id`, `family` and `grid`, and with the `simulate()` defaults `allocationFraction` 0.5 and
-`initialCash` 1000) and `COSTS.default`. It writes the hash and the setting it simulated into its result.
+**The run reads the setting from here and nowhere else.** S's run command reads the setting and costs from the JSON
+fence of S's `research/HELDOUT_CONTRACT.md`, recomputes the hash, and refuses to run unless the hash equals the
+Stage A record and the fields equal the `R-h5-l10-b160-s0` nominee in `research/results/exploration.json` (apart
+from `id`, `family` and `grid`, and with the `simulate()` defaults `allocationFraction` 0.5 and `initialCash` 1000)
+and `COSTS.default`. It reads the pinned hash from the checked-out Stage A record and the publication time from
+`research/HELDOUT_RESULTS.md`, and writes the hash, the publication time and the setting it simulated into its
+result. The other runs are derived from the fence by one change each and nothing else: costs with `feeBps` 10, costs
+with `feeBps` 40, the one-minute-delay variant, and `reversal` false (`P-h5-l10-b160-s0`). The result records each
+derived setting and its costs.
 
 ## Data
 
@@ -78,8 +84,8 @@ the Stage A record and the fields equal the `R-h5-l10-b160-s0` nominee in `resea
   with these bounds in place of the exploration's). No `--allow-incomplete-store` override exists for this run.
 - **Fetched once.** Fetch attempts and retries are allowed only before the run command starts, and every attempt's
   receipts are kept. The run command records the store's manifest SHA-256 before it computes any return and reads
-  only that store. Every receipt's `receivedAt` and HTTP `Date` must be later than the publication time saved in
-  Stage A.
+  only that store. Every receipt's `receivedAt` and HTTP `Date` must be later than the publication time saved after
+  Stage A (Procedure, step 3).
 
 ## Windows (all of them; nothing is drawn)
 
@@ -122,18 +128,19 @@ longer test is a new contract on data after `2026-11-25`.
 
 - **H13**, because it contains the app's bundled sample (`data/sample.json`, 2026-10-10 10:26 to 2026-10-11 16:25
   UTC), which agents and J have looked at, and on which the research tests (`research/fastsim.test.mjs` among
-  others) simulate random settings of family R. This setting was not chosen on it, but its family has been run on it.
+  others) simulate random settings of family R. This setting was not chosen on it, but its family has been run on
+  it.
 - **Everything before `2025-09-30`**: used by the exploration to choose and confirm the setting.
 - **Unknown exposure, stated rather than resolved.** The app shows live and replayed prices; its replay accepts any
-  completed range of up to 31 days, so held-out windows can be fetched and simulated outside this procedure.
-  Anyone, J included, may have watched BTC or LINK during the held-out range, and nobody can show that no one did.
-  The drafting agent and any reviewer agents also have training-data exposure to publicly reported market events up
-  to their knowledge cutoffs (for this draft, about June 2026, roughly H0 to H8; for example the liquidation crash
-  of 10 to 11 October 2025 falls in H0). That exposure cannot be removed. It did not touch the setting, which
+  completed range of up to 31 days, so held-out windows can be fetched and simulated outside this procedure. Anyone,
+  J included, may have watched BTC or LINK during the held-out range, and nobody can show that no one did. The
+  drafting agent and any reviewer agents also have training-data exposure to publicly reported market events up to
+  their knowledge cutoffs (for this draft, about June 2026, roughly H0 to H8; for example the liquidation crash of
+  10 to 11 October 2025 falls in H0). That exposure cannot be removed. It did not touch the setting, which
   `exploration.json` at `6fbfbc3` fixes, and it is why the windows, bar and exclusions here are fixed by mechanical
-  rules, not by judgment. A held-out date may be excluded for exposure only if a repository file, commit or saved run
-  made before S documents a prior look at it; then the whole window holding it is dropped and S lists it. No date
-  may be excluded from recollection or from knowledge of public market events.
+  rules, not by judgment. A held-out date may be excluded for exposure only if a repository file, commit or saved
+  run made before S documents a prior look at it; then the whole window holding it is dropped and S lists it. No
+  date may be excluded from recollection or from knowledge of public market events.
 - **What can be shown** is only that S and F were published on `main`, at a GitHub-recorded time, before the
   recorded held-out fetch, whose receipts are all later. It cannot show that nobody fetched or simulated held-out
   data by other means.
@@ -155,8 +162,9 @@ For the setting, at default costs:
   positive autocorrelation lowers T and raises p. p is the larger of the one-sided Student t tail at T (n − 1
   degrees of freedom) and the studentized-resample p-value against T. Neither part uses the plain t. This is
   exactly the exploration's confirmation calculation, with one hypothesis instead of five.
-- **Bar: mean of the valid entries above 0 and p < 0.05.** One pre-registered setting, so no division by a count
-  of nominees. A mean of exactly 0 is not above 0.
+- **Bar: mean of the valid entries above 0 and p below the bar**, which is 0.05 unless S settles 0.025 (Open
+  decision 1). One pre-registered setting, so no division by a count of nominees. A mean of exactly 0 is not above
+  0.
 
 ### Two robustness checks, fixed now
 
@@ -169,13 +177,13 @@ Each uses the same 15-slot layout and valid windows and is decided by its mean a
    are executed at the fill frame, the first shared minute after frame `i` (the next entry of `prepared.times`,
    whatever the gap): sell every held asset; then set the budget to cash × `allocationFraction`, using the cash
    after those sells (sizing happens at execution, not at decision); then buy BTC and then LINK, all at the fill
-   frame's quotes (the same close-based bid and ask, slippage and fee). If the fill frame is the window's last frame,
-   or is at or after the next decision frame, the delayed trades are not made: positions stay as they are until that
-   frame's own decision or the final close-out, which stays on the window's last frame. Passes if the mean return
-   at default costs is above 0. This variant does not exist yet: it is written in S and tested on synthetic data
-   against hand-computed answers, including two consecutive buy decisions (where sizing at the decision frame would
-   give a different answer), a gap that makes the fill frame the next decision frame, and a decision on the frame
-   before the last.
+   frame's quotes (the same close-based bid and ask, slippage and fee). If the fill frame is the window's last
+   frame, or is at or after the next decision frame, the delayed trades are not made: positions stay as they are
+   until that frame's own decision or the final close-out, which stays on the window's last frame. Passes if the
+   mean return at default costs is above 0. This variant does not exist yet: it is written in S and tested on
+   synthetic data against hand-computed answers, including two consecutive buy decisions (where sizing at the
+   decision frame would give a different answer), a gap that makes the fill frame the next decision frame, and a
+   decision on the frame before the last.
 
 ### Labels
 
@@ -183,15 +191,15 @@ INVALID is decided first and overrides every other label. Otherwise exactly one 
 
 | Label | When |
 |---|---|
-| **INVALID** | decided by S's run command itself, on these causes and no others: the store is incomplete, or its manifest hash differs from the one recorded at the run's start; a receipt older than the Stage A publication time; fewer than 12 valid windows; a failed exact check; a settings-hash or code mismatch with S |
-| **PASSED AND ROBUST** | mean above 0, confirmation p below 0.05, and both robustness checks pass |
-| **PASSED AT DEFAULT COSTS ONLY** | mean above 0 and p below 0.05, and at least one robustness check fails; which one is named |
-| **NOT PASSED** | the mean is not above 0 or p is not below 0.05 |
+| **INVALID** | decided by S's run command itself, on these causes and no others: the store is incomplete, or its manifest hash differs from the one recorded at the run's start; a receipt whose `receivedAt` or HTTP `Date` is not later than the saved publication time; fewer than 12 valid windows; a failed exact check; a settings-hash or code mismatch with S |
+| **PASSED AND ROBUST** | mean above 0, confirmation p below the bar, and both robustness checks pass |
+| **PASSED AT DEFAULT COSTS ONLY** | mean above 0 and p below the bar, and at least one robustness check fails; which one is named |
+| **NOT PASSED** | the mean is not above 0 or p is not below the bar |
 
 Beside every label, wherever it is printed, stands the **buy-and-hold reading**: `buyAndHoldReading(r, b)` in
 `research/stats.mjs` (default resamples and seed) with `b` the comparison account's return in the same layout.
 It is **more than a share of buy-and-hold: yes** if and only if at least 12 windows are valid for both `r` and `b`,
-the intercept is above 0 and the reading's p is below 0.05 (one setting, so no division); otherwise **no**. This
+the intercept is above 0 and the reading's p is below the bar (one setting, so no division); otherwise **no**. This
 replaces the protocol's 20-window minimum, which fourteen windows cannot meet. *No* means the setting's held-out
 return cannot be told apart from holding the fraction `slope` of the comparison account. The reading does not
 change the label.
@@ -240,10 +248,10 @@ mean:
 
 What this means:
 
-- If the windows are independent, a pass is unlikely to come from luck alone: about 1 in 20 at worst. If returns
-  come in regimes, which is plausible for a rule that trades only in sharp falls, luck alone passes far more often,
-  up to about 1 in 4 in the calm/turbulent shape. A pass is a reason for the next step below, never a finding on its
-  own.
+- If the windows are independent, a pass is unlikely to come from luck alone: about 1 in 15 at worst (6.5%, strongly
+  left-skewed windows). If returns come in regimes, which is plausible for a rule that trades only in sharp falls,
+  luck alone passes far more often, up to about 1 in 4 in the calm/turbulent shape. A pass is a reason for the next
+  step below, never a finding on its own.
 - A fail says little. If the effect is real but smaller or noisier than in 2023 to 2025, this test will usually miss
   it. The exploration's winner also shrank from the design set (+1.81%) to the confirmation set (+0.835%), the usual
   sign that a search's winner is partly luck, so a further shrink is likely.
@@ -285,23 +293,28 @@ What this means:
    fetch command; the run command (which reads the setting from the fence, as above); the one-minute-delay variant;
    tests of all three on synthetic data (`research/synthetic.mjs`, `research/test-store.mjs`), including tests that
    the command refuses any range but the fixed one and refuses `.research-data/`, that the exploration's code still
-   refuses held-out buckets, that the 15-slot layout gives a different p from a compacted 14-value array on a fixture
-   where they disagree, and that the settings hash recomputes. `npm run test:research` and `scripts/verify.sh` pass
-   at S.
+   refuses held-out buckets, that the 15-slot layout gives a different p from a compacted 14-value array on a
+   fixture where they disagree, and that the settings hash recomputes. `npm run test:research` and
+   `scripts/verify.sh` pass at S.
 2. J approves S explicitly, by its full commit hash. Approving S also authorizes Stage B: J may decline to approve
    S, but cannot approve it with Stage B withheld.
 3. In a later commit **F**, fill only the Stage A record below and set the status to FROZEN. Publish S and F on
-   `main` (a merged pull request) before any held-out fetch for the run. Save in the record the GitHub-recorded time
-   of that publication (the pull request's merge time, or the push event time from the GitHub API), which commit
-   authors cannot set; a commit date, a branch push or a self-written time is not evidence. F never contains its
-   own hash.
+   `main` (a merged pull request) before any held-out fetch for the run. F cannot contain its own hash or its own
+   merge time. After the merge, the step-4 reviewer reads the GitHub-recorded time of the publication (the pull
+   request's merge time, or the push event time from the GitHub API), which commit authors cannot set, and saves it,
+   with the run-by date (14 days later), as the first lines of `research/HELDOUT_RESULTS.md`, committed on `main`
+   before any held-out fetch. A commit date, a branch push or a self-written time is not evidence.
 4. A reviewer that did not write S checks: the settings hash recomputes from S; S and F are reachable from `main`
    with the saved publication time; F changes only the record and status; no held-out store exists in this
    environment at F's time.
 
 ### Stage B: run once, by the run-by date
 
-1. Check out S. Fetch the held-out range with S's command; keep every attempt's receipts (Data, "Fetched once").
+1. Check out the commit on `main` that holds F and the saved publication time. Outside
+   `research/HELDOUT_CONTRACT.md` and `research/HELDOUT_RESULTS.md` its tracked files must equal S's
+   (`git diff --quiet <S> -- . ':!research/HELDOUT_CONTRACT.md' ':!research/HELDOUT_RESULTS.md'`); that is what
+   "code mismatch with S" means in the Labels table. Fetch the held-out range with S's command; keep every
+   attempt's receipts (Data, "Fetched once").
 2. Run S's run command once. It records the store's manifest hash first, then writes
    `research/heldout/result.json` and `research/HELDOUT_RESULTS.md` with the label, the buy-and-hold reading, every
    reported figure, the settings hash, the code and data hashes, and every deviation.
@@ -316,8 +329,8 @@ checks.
 
 - Before freeze: anything here may change, and every change is a commit.
 - After freeze, S's run command decides INVALID on the causes in the Labels table and on nothing else. Any other
-  irregularity (a receipt field, a retry, a bug found later) is recorded as a deviation beside the computed label;
-  the label stands and is published. A correction cannot make a run valid, or invalid, after the fact.
+  irregularity (any other receipt field, a retry, a bug found later) is recorded as a deviation beside the computed
+  label; the label stands and is published. A correction cannot make a run valid, or invalid, after the fact.
 - **Windows H0 to H14 are never run again** for this setting, under this or any later contract, whatever the
   outcome, INVALID included. Fixing code, changing a rule or rerunning is a new contract on data after
   `2026-11-25`.
@@ -330,7 +343,8 @@ checks.
 ## Open decisions for J (all must be settled in S)
 
 1. **Bar:** p < 0.05 (recommended: one pre-registered hypothesis; 70% power at the confirmation-set effect), or the
-   stricter 0.025 (48% power, roughly half the false passes).
+   stricter 0.025 (48% power; roughly half the false passes with independent windows, about a third fewer under
+   regimes: 15.1% against 23.3%).
 2. **H13:** exclude (recommended), or include, which means scoring a window on which R-family settings were already
    simulated during testing.
 3. **Exposure:** accept the unknown exposure as stated, plus any windows dropped under the documented-prior-look
@@ -350,8 +364,9 @@ Windows:              H0-H12, H14 (H13 excluded as already seen), minus any drop
 Bar:                  mean > 0 and confirmation p < <0.05 or as settled in S>; at least 12 valid windows
 Exposure:             <J's acceptance, plus any windows dropped under the documented-prior-look rule, with references>
 Held-out store:       none in this environment at F (checked by: <reviewer>)
-Publication:          <pull request and merge of S and F on main; GitHub-recorded time; where it is saved>
-Run by:               <UTC date, at most 14 days after the publication time>
+Publication:          <pull request of S and F; its GitHub-recorded merge time is saved after the merge by the
+                      Stage A reviewer in research/HELDOUT_RESULTS.md, not here>
+Run by:               14 days after that saved publication time
 ```
 
 ## Stage B evidence record (template; kept in research/HELDOUT_RESULTS.md, not here)
