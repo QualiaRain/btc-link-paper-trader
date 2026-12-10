@@ -68,7 +68,7 @@ Paper Trail was built by one operator directing AI coding agents (Claude Code an
   - Buying and holding half BTC and half LINK ended at $1,021.14.
   - Grade: **Measured.**
 - **Forecast skill:** direction was called right in 116 of 235 BTC forecasts (49%) and 117 of 221 LINK forecasts (53%). Neither differs from a coin flip. This much data can only detect an edge larger than about ±6–7 points. Grade: **Measured.**
-- **Costs:** a typical 7-minute BTC move in the sample is about 3 basis points, while one round trip costs about 14 at the default costs. This rule cannot clear its costs at this horizon whatever its accuracy. Grade: **Measured** (independent critic); the conclusion is **Inferred**.
+- **Costs:** in this sample, the typical 7-minute BTC move is about 3 basis points, while one round trip costs about 14 at the default costs. On moves of that size the rule cannot clear its costs at this horizon whatever its accuracy, assuming right and wrong calls move about the same distance. Whether other periods move more is untested. Grade: **Measured** (independent critic; `node research/sample-cost-hurdle.mjs` reproduces both figures); the conclusion is **Inferred**.
 
 ## Not claimed
 
