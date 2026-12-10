@@ -1,8 +1,11 @@
 # Research: can any setting of this rule make money after costs?
 
-**Status: built, and checked on synthetic data only. The study has not been run. No result exists.**
-The environment it was built in cannot reach the exchange, so no exploration candle has been fetched. Nothing in
-this directory says that any rule makes or loses money on 2020 to 2025 prices.
+**Status: the exploration study has been run once, on Coinbase candles from 2020-01 to 2025-09 (`RESULTS.md`,
+commit `6fbfbc3`).** One setting of five nominees, `R-h5-l10-b160-s0` (the app's rule with its forecast reversed,
+buying after a sharp fall), was labelled *confirmed and cost-robust; more than a share of buy-and-hold: yes*. That
+is exploration, not evidence: it justifies one held-out test of that setting and nothing more. The held-out test's
+rules (`HELDOUT_CONTRACT.md`) and code are written; it has not been frozen or run, and no candle from 2025-09-30 on
+has been fetched.
 
 Simulated cash only. Nothing here places, models or prepares a real order.
 
@@ -15,6 +18,8 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 | `fastsim.mjs`, `engine-run.mjs`, `holdthrough-oracle.mjs` | A fast simulator for the search, and the runners that replay every nominee through the app's own `engine.js` |
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
 | `study.mjs`, `study-worker.mjs`, `settings.mjs`, `windows.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
+| [`HELDOUT_CONTRACT.md`](HELDOUT_CONTRACT.md) | The held-out test of that one setting on fourteen fixed 28-day windows from 2025-10-01: the rules, the labels, how strong the test is, and the two-stage freeze. Proposed, not frozen |
+| `fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs` | The held-out fetch (fixed range, its own store `.heldout-data/`), the one-look run command that writes `HELDOUT_RESULTS.md` and `heldout/result.json`, and the power and false-pass simulation quoted in the contract |
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
 | `*.test.mjs`, `synthetic.mjs`, `test-store.mjs` | The harness's own tests (`npm run test:research`, also run by `scripts/verify.sh`), with a synthetic market and an honest candle store written through the fetcher from answers a test supplies. Tests only |
 
@@ -45,6 +50,26 @@ node research/study.mjs            # a minute or two on four cores
   **not confirmed**, **confirmed at default costs** or **confirmed and cost-robust**, with **more than a share of
   buy-and-hold: yes or no** beside it.
 
+## The held-out test
+
+Only after J approves the contract's specification commit and it and the freeze record are published on `main`
+(`HELDOUT_CONTRACT.md`, Procedure), and the publication time is saved as the first two lines of
+`HELDOUT_RESULTS.md`:
+
+```sh
+node research/fetch-heldout.mjs    # the held-out range only, into .heldout-data/; 4,072 requests
+node research/heldout-run.mjs      # once, ever: it refuses a second run and records INVALID for a cut-short one
+```
+
+- `heldout-run.mjs` refuses, without reading the held-out store, until the freeze record is filled in, the pinned
+  setting's hash matches it, the publication lines are saved, the checkout equals the specification commit and
+  the store exists. Those refusals write nothing.
+- Once it starts, it writes the result whatever it is: **PASSED AND ROBUST**, **PASSED AT DEFAULT COSTS ONLY**,
+  **NOT PASSED** or **INVALID**, with the buy-and-hold reading beside it. Even the best label would justify only a
+  forward paper test, never real money.
+- `node research/heldout-power.mjs` reproduces the contract's power and false-pass tables from exploration returns
+  and simulated no-skill returns; it reads no held-out data.
+
 ## How to read a result
 
 - **Most likely: nothing confirmed.** That would mean none of the 13,200 settings searched was confirmed on those
@@ -55,8 +80,8 @@ node research/study.mjs            # a minute or two on four cores
   on data nobody has looked at. Not a finding by itself: the protocol measures how often its own tests pass with
   nothing to find, and under plausible conditions (good and bad months coming in streaks) that is several times
   more often than their stated level.
-- Once the study has been run, every day from 2020-01-01 to 2025-09-29 has been used to choose settings. A later
-  contract must not draw its test windows from that range.
+- The study has been run, so every day from 2020-01-01 to 2025-09-29 has been used to choose settings. No later
+  contract may draw its test windows from that range.
 
 ## What the bundled sample already says about costs
 
@@ -101,5 +126,10 @@ Every number below comes from synthetic prices or the bundled sample.
 - `npm run test:research` runs the harness's tests in about a minute on four cores; `scripts/verify.sh` runs them
   with the rest of the repository's checks.
 
-What was not checked: the live exchange (rate limits, its Date header, whether every 2020 to 2025 candle passes
-validation), and anything about real prices.
+- The held-out code (`heldout.test.mjs`) is tested on synthetic markets and stores only: its refusals, the
+  15-slot layout, the labels' bars, the one-minute delay against hand-computed answers, one whole run in a
+  temporary repository, and INVALID for receipts older than publication, an unfinished earlier run and an
+  incomplete store. The exploration's fetcher, loader and study still refuse every bucket from `2025-09-30T00:00Z`.
+
+The exploration fetch reached the live exchange once, on 2026-12-10: 20,300 requests, every month complete, every
+answer dated. The held-out fetch has never run.

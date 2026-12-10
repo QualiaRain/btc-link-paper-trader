@@ -1,7 +1,7 @@
 // An honest candle store for TESTS ONLY: what research/fetch-candles.mjs writes for the answers a test supplies.
 // research/study.mjs never imports this file. node: built-ins only.
 //
-// writeTestStore runs the fetcher itself (fetchCandles), answered by a stub that serves the rows the test gives, so
+// writeTestStore runs the fetcher itself (fetchRange, for the range asked), answered by a stub that serves the rows the test gives, so
 // a test store is what a fetch of those answers stores, by construction: the same candle files, receipts files (one
 // receipt per request of at most 300 buckets, naming the exchange's origin or a loopback one), manifest entries, row
 // counts and hashes, all written by the fetcher's own code. Two things a real fetch takes from the world are fixed,
@@ -12,9 +12,9 @@
 import {realpathSync, rmSync} from 'node:fs';
 import {basename, dirname, join, resolve, sep} from 'node:path';
 import {MessageChannel, Worker, isMainThread, receiveMessageOnPort, workerData} from 'node:worker_threads';
-import {ASSETS, CHUNK, DEFAULT_DIR, EXCHANGE_ORIGIN, EXPLORATION_FROM, LOOPBACK_SOURCE, MINUTE, RESERVED_FROM, ROW_VALUES, SOURCE,
-  explorationMonths, monthKey, monthPaths, monthRange, readManifest} from './dataset.mjs';
-import {fetchCandles} from './fetch-candles.mjs';
+import {ASSETS, CHUNK, EXCHANGE_ORIGIN, EXPLORATION, LOOPBACK_SOURCE, MINUTE, RANGES, ROW_VALUES, SOURCE,
+  assertRange, monthKey, monthPaths, monthRange, rangeMonths, readManifest} from './dataset.mjs';
+import {fetchRange} from './fetch-candles.mjs';
 
 // The default clock of a test store: later than every bucket of the exploration range, so its answers are dated.
 export const TEST_STORE_NOW = Date.parse('2026-11-19T07:57:37.000Z');
@@ -35,8 +35,8 @@ function realTarget(path) {
 }
 
 // A month's rows as the store holds them, checked and packed: ROW_VALUES numbers a row.
-function packRows(asset, month, rows) {
-  const [start, end] = monthRange(month), from = Math.max(start, EXPLORATION_FROM), to = Math.min(end, RESERVED_FROM);
+function packRows(asset, month, rows, range = EXPLORATION) {
+  const [start, end] = monthRange(month), from = Math.max(start, range.from), to = Math.min(end, range.to);
   const where = `writeTestStore: rowsFor(${asset}, ${month})`;
   if (!Array.isArray(rows)) throw new Error(`${where} is not an array of rows`);
   const packed = new Float64Array(rows.length * ROW_VALUES);
@@ -66,7 +66,10 @@ function packRows(asset, month, rows) {
 //   source                 required, SOURCE or LOOPBACK_SOURCE: the two labels the fetcher writes. SOURCE runs it on
 //                          the exchange's base URL (receipts name https://api.exchange.coinbase.com), LOOPBACK_SOURCE
 //                          on `loopbackUrl`. Nothing is contacted either way: the stub answers every request.
-//   months = every month of the exploration range   the 'YYYY-MM' months to write, any order, no repeats.
+//   range = EXPLORATION    the range of research/dataset.mjs the store is for, EXPLORATION or HELDOUT: its months,
+//                          its bounds, its manifest format and its fetcher (fetchRange). Every "exploration" below
+//                          reads as this range. Each range's default store is refused.
+//   months = every month of the range   the 'YYYY-MM' months to write, any order, no repeats.
 //   assets = ['BTC', 'LINK']   the assets to write, each for every month in `months`.
 //   dated = true           true: every answer carries the Date header IMF-fixdate(now), e.g. "Thu, 19 Nov 2026
 //                          07:57:37 GMT"; false: no answer carries one (httpDate null in every receipt); or a
@@ -82,46 +85,51 @@ function packRows(asset, month, rows) {
 // first, which is how the fetcher is told to fetch a month again. Refused, before anything is written: the default
 // store (.research-data under the working directory, compared by real path, so also through a symbolic link) and
 // any directory inside it.
-export function writeTestStore(dir, {rowsFor, source, months = explorationMonths(), assets = ASSETS, dated = true, now = TEST_STORE_NOW,
+export function writeTestStore(dir, {rowsFor, source, range = EXPLORATION, months, assets = ASSETS, dated = true, now = TEST_STORE_NOW,
   loopbackUrl = 'http://127.0.0.1:9'} = {}) {
   if (typeof dir !== 'string' || !dir) throw new Error('writeTestStore: dir must be a path');
-  const target = realTarget(dir), store = realTarget(DEFAULT_DIR);
-  if (target === store || target.startsWith(store + sep))
-    throw new Error(`writeTestStore: ${dir} is the default store ${DEFAULT_DIR} or inside it; a test store is never written there; refused`);
+  assertRange(range);
+  const target = realTarget(dir);
+  for (const {dir: defaultDir} of RANGES) {
+    const store = realTarget(defaultDir);
+    if (target === store || target.startsWith(store + sep))
+      throw new Error(`writeTestStore: ${dir} is the default store ${defaultDir} or inside it; a test store is never written there; refused`);
+  }
+  months ??= rangeMonths(range);
   if (typeof rowsFor !== 'function') throw new Error('writeTestStore: rowsFor must be a function (asset, month) -> rows');
   if (source !== SOURCE && source !== LOOPBACK_SOURCE) throw new Error('writeTestStore: source must be SOURCE or LOOPBACK_SOURCE, the labels the fetcher writes');
-  const range = explorationMonths();
-  if (!Array.isArray(months) || !months.length || new Set(months).size !== months.length || !months.every(month => range.includes(month)))
-    throw new Error('writeTestStore: months must be a non-empty list without repeats of months from 2020-01 to 2025-09');
+  const all = rangeMonths(range);
+  if (!Array.isArray(months) || !months.length || new Set(months).size !== months.length || !months.every(month => all.includes(month)))
+    throw new Error(`writeTestStore: months must be a non-empty list without repeats of months from ${all[0]} to ${all.at(-1)}`);
   if (!Array.isArray(assets) || !assets.length || new Set(assets).size !== assets.length || !assets.every(asset => ASSETS.includes(asset)))
     throw new Error(`writeTestStore: assets must be a non-empty list without repeats from ${ASSETS.join(', ')}`);
   if (typeof dated !== 'boolean' && typeof dated !== 'function') throw new Error('writeTestStore: dated must be true, false or a function (asset, month, index) -> boolean');
   if (!Number.isSafeInteger(now)) throw new Error('writeTestStore: now must be a whole number of milliseconds');
-  const existing = readManifest(dir);
+  const existing = readManifest(dir, range);
   if (existing && existing.source !== source) throw new Error(`writeTestStore: ${dir} holds a store labelled "${existing.source}", not "${source}"`);
 
   // The rows, and which answers carry a date, per asset and month; then the months in runs of consecutive months,
   // one fetch each, from the first day of the run to the day after it (2025-09 ends at 2025-09-30).
-  const sorted = range.filter(month => months.includes(month)), rows = {}, undated = {};
+  const sorted = all.filter(month => months.includes(month)), rows = {}, undated = {};
   for (const asset of assets) {
     rows[asset] = {}; undated[asset] = {};
     for (const month of sorted) {
-      rows[asset][month] = packRows(asset, month, rowsFor(asset, month));
-      const [start, end] = monthRange(month), from = Math.max(start, EXPLORATION_FROM), requests = Math.ceil((Math.min(end, RESERVED_FROM) - from) / CHUNK);
+      rows[asset][month] = packRows(asset, month, rowsFor(asset, month), range);
+      const [start, end] = monthRange(month), from = Math.max(start, range.from), requests = Math.ceil((Math.min(end, range.to) - from) / CHUNK);
       undated[asset][month] = Array.from({length: requests}, (_, index) => !(typeof dated === 'function' ? dated(asset, month, index) : dated));
     }
   }
   const runs = [];
   for (const month of sorted) {
     const last = runs.at(-1);
-    if (last && range.indexOf(month) === range.indexOf(last.months.at(-1)) + 1) last.months.push(month); else runs.push({months: [month]});
+    if (last && all.indexOf(month) === all.indexOf(last.months.at(-1)) + 1) last.months.push(month); else runs.push({months: [month]});
   }
-  for (const run of runs) [run.from, run.to] = [iso(Math.max(monthRange(run.months[0])[0], EXPLORATION_FROM)).slice(0, 10),
-    iso(Math.min(monthRange(run.months.at(-1))[1], RESERVED_FROM)).slice(0, 10)];
+  for (const run of runs) [run.from, run.to] = [iso(Math.max(monthRange(run.months[0])[0], range.from)).slice(0, 10),
+    iso(Math.min(monthRange(run.months.at(-1))[1], range.to)).slice(0, 10)];
   for (const asset of assets) for (const month of sorted) rmSync(monthPaths(dir, asset, month).candles, {force: true});
 
   const task = {dir: resolve(dir), baseUrl: source === SOURCE ? EXCHANGE_ORIGIN : loopbackUrl, pauseMs: source === SOURCE ? PUBLIC_PAUSE_MS : 0,
-    runs, assets, rows, undated, now, httpDate: new Date(now).toUTCString()};
+    runs, assets, rows, undated, now, httpDate: new Date(now).toUTCString(), range: range.name};
   const signal = new Int32Array(new SharedArrayBuffer(4)), {port1, port2} = new MessageChannel();
   const buffers = assets.flatMap(asset => sorted.map(month => rows[asset][month].buffer));
   // No command-line option of the caller's process is passed on: some (node --input-type=module -e) stop a worker
@@ -139,7 +147,8 @@ export function writeTestStore(dir, {rowsFor, source, months = explorationMonths
 }
 
 // ---- in the worker: the fetcher, answered by a stub, with a fixed clock
-async function fetchInWorker({dir, baseUrl, pauseMs, runs, assets, rows, undated, now, httpDate}) {
+async function fetchInWorker({dir, baseUrl, pauseMs, runs, assets, rows, undated, now, httpDate, range: rangeName}) {
+  const range = RANGES.find(candidate => candidate.name === rangeName);
   Date.now = () => now;
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, ms, ...args) => (pauseMs > 0 && ms === pauseMs ? setImmediate(callback, ...args) : realSetTimeout(callback, ms, ...args));
@@ -157,12 +166,12 @@ async function fetchInWorker({dir, baseUrl, pauseMs, runs, assets, rows, undated
       const at = i * ROW_VALUES;
       answer.push([(stored[at] - MINUTE) / 1000, ...stored.subarray(at + 1, at + ROW_VALUES)]);
     }
-    const index = Math.round((start - Math.max(monthRange(month)[0], EXPLORATION_FROM)) / CHUNK);
+    const index = Math.round((start - Math.max(monthRange(month)[0], range.from)) / CHUNK);
     return new Response(JSON.stringify(answer), {headers: undated[asset][month][index] ? {} : {date: httpDate}});
   };
   const log = [], written = {requests: 0, rows: Object.fromEntries(assets.map(asset => [asset, 0]))};
   for (const {from, to} of runs) {
-    const summary = await fetchCandles({from, to, assets, dir, baseUrl, pauseMs, fetchImpl: stub, log: line => log.push(line)});
+    const summary = await fetchRange(range, {from, to, assets, dir, baseUrl, pauseMs, fetchImpl: stub, log: line => log.push(line)});
     written.requests += summary.requests;
     for (const asset of assets) written.rows[asset] += summary.assets[asset].rows;
   }

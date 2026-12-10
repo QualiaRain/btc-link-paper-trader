@@ -10,7 +10,10 @@
 > (`data/sample.json`, inside window H13), which the app and `npm run test:research` read and simulate on.
 > Freezing is not a result. Reviewed once by three independent agents (gaming, statistics, implementability) before
 > this version, which responds to their 23 confirmed findings; a second review rechecked it and its ten further
-> findings are addressed too.
+> findings are addressed too. On 2026-12-10 J settled the open decisions ("go with your recommendations": bar 0.05,
+> H13 excluded, the unknown exposure accepted as stated) and asked for the code, which is now written (Procedure,
+> Stage A step 1). This text and that code together are the candidate for S; J's approval of S by its commit hash
+> is still to come.
 
 ## The question
 
@@ -47,15 +50,15 @@ the LF after the final `}`, excluding the fence lines, with LF line endings and 
 constants the protocol fixes (`maxQuoteAgeMs`, `maxOutcomeLatenessMs` 30,000, no drawdown or daily-loss limit, no
 cash yield) stay fixed.
 
-**The run reads the setting from here and nowhere else.** S's run command reads the setting and costs from the JSON
-fence of S's `research/HELDOUT_CONTRACT.md`, recomputes the hash, and refuses to run unless the hash equals the
-Stage A record and the fields equal the `R-h5-l10-b160-s0` nominee in `research/results/exploration.json` (apart
-from `id`, `family` and `grid`, and with the `simulate()` defaults `allocationFraction` 0.5 and `initialCash` 1000)
-and `COSTS.default`. It reads the pinned hash from the checked-out Stage A record and the publication time from
-`research/HELDOUT_RESULTS.md`, and writes the hash, the publication time and the setting it simulated into its
-result. The other runs are derived from the fence by one change each and nothing else: costs with `feeBps` 10, costs
-with `feeBps` 40, the one-minute-delay variant, and `reversal` false (`P-h5-l10-b160-s0`). The result records each
-derived setting and its costs.
+**The run reads the setting from here and nowhere else.** S's run command (`research/heldout-run.mjs`) reads the
+setting and costs from the JSON fence of S's `research/HELDOUT_CONTRACT.md`, recomputes the hash, and refuses to run
+unless the hash equals the Stage A record and the fields equal the `R-h5-l10-b160-s0` nominee in
+`research/results/exploration.json` (apart from `id`, `family` and `grid`, and with the `simulate()` defaults
+`allocationFraction` 0.5 and `initialCash` 1000) and `COSTS.default`. It reads the pinned hash from the checked-out
+Stage A record and the publication time from `research/HELDOUT_RESULTS.md`, and writes the hash, the publication
+time and the setting it simulated into its result. The other runs are derived from the fence by one change each and
+nothing else: costs with `feeBps` 10, costs with `feeBps` 40, the one-minute-delay variant, and `reversal` false
+(`P-h5-l10-b160-s0`). The result records each derived setting and its costs.
 
 ## Data
 
@@ -73,11 +76,14 @@ derived setting and its costs.
 - **A separate store and command.** The held-out store is a new directory (`.heldout-data/`, git-ignored), never
   `.research-data/`. It is written by a command whose range is fixed in code to exactly the range above, with no
   option to change it. The exploration's guard lives in `research/dataset.mjs` (`assertBucketAllowed`,
-  `storeCompleteness`, the month bounds) as well as in `research/fetch-candles.mjs`; S reads and checks the held-out
-  store with its bounds passed in explicitly, either as a parameter added to `research/dataset.mjs` or in a separate
-  module. The exploration's callers keep the existing constants, and S's tests show that `fetch-candles.mjs`,
-  `loadSeries('.research-data')` and `research/study.mjs` still refuse every bucket at or after
-  `2025-09-30T00:00:00Z`. Nothing after `2026-11-25T00:00:00Z` is fetched.
+  `storeCompleteness`, the month bounds) as well as in `research/fetch-candles.mjs`. S passes the range explicitly:
+  `research/dataset.mjs` defines two frozen ranges, `EXPLORATION` (the default of every function, so the
+  exploration's callers are unchanged) and `HELDOUT`, each with its own bounds, store directory and manifest format,
+  so a store of one range is refused when read as the other. The held-out fetch command is
+  `research/fetch-heldout.mjs` (`fetchRange(HELDOUT)` of `research/fetch-candles.mjs`); it has no range option and
+  refuses the exploration store as a directory. The exploration's callers keep the existing constants, and S's tests
+  show that `fetch-candles.mjs`, `loadSeries('.research-data')` and `research/study.mjs` still refuse every bucket
+  at or after `2025-09-30T00:00:00Z`. Nothing after `2026-11-25T00:00:00Z` is fetched.
 - **The store must be complete** or the run is INVALID: for both assets, every month from 2025-09 to 2026-11 has a
   manifest entry stored for exactly that month clipped to [`2025-09-30T00:00Z`, `2026-11-25T00:00Z`), holds at least
   one row, and has receipts from the exchange covering it (the checks of `research/dataset.mjs` `monthShortfall`,
@@ -162,9 +168,9 @@ For the setting, at default costs:
   positive autocorrelation lowers T and raises p. p is the larger of the one-sided Student t tail at T (n − 1
   degrees of freedom) and the studentized-resample p-value against T. Neither part uses the plain t. This is
   exactly the exploration's confirmation calculation, with one hypothesis instead of five.
-- **Bar: mean of the valid entries above 0 and p below the bar**, which is 0.05 unless S settles 0.025 (Open
-  decision 1). One pre-registered setting, so no division by a count of nominees. A mean of exactly 0 is not above
-  0.
+- **Bar: mean of the valid entries above 0 and p < 0.05.** "The bar" below means 0.05 (settled by J on 2026-12-10).
+  One pre-registered setting, so no division by a count of nominees. A mean of exactly 0 is not above 0, and a p of
+  exactly 0.05 is not below the bar.
 
 ### Two robustness checks, fixed now
 
@@ -180,10 +186,10 @@ Each uses the same 15-slot layout and valid windows and is decided by its mean a
    frame's quotes (the same close-based bid and ask, slippage and fee). If the fill frame is the window's last
    frame, or is at or after the next decision frame, the delayed trades are not made: positions stay as they are
    until that frame's own decision or the final close-out, which stays on the window's last frame. Passes if the
-   mean return at default costs is above 0. This variant does not exist yet: it is written in S and tested on
-   synthetic data against hand-computed answers, including two consecutive buy decisions (where sizing at the
-   decision frame would give a different answer), a gap that makes the fill frame the next decision frame, and a
-   decision on the frame before the last.
+   mean return at default costs is above 0. It is `simulate(..., {delayed: true})` in `research/fastsim.mjs`, not an
+   engine rule and not engine-checked, and its answer sheet is hand-computed cases in `research/heldout.test.mjs`:
+   two consecutive buy decisions (where sizing at the decision frame would give a different answer), a gap that
+   makes the fill frame the next decision frame, and a decision on the frame before the last.
 
 ### Labels
 
@@ -191,10 +197,19 @@ INVALID is decided first and overrides every other label. Otherwise exactly one 
 
 | Label | When |
 |---|---|
-| **INVALID** | decided by S's run command itself, on these causes and no others: the store is incomplete, or its manifest hash differs from the one recorded at the run's start; a receipt whose `receivedAt` or HTTP `Date` is not later than the saved publication time; fewer than 12 valid windows; a failed exact check; a settings-hash or code mismatch with S |
+| **INVALID** | decided by S's run command itself, on these causes and no others: an earlier run that started (it left `research/heldout/started.json`) and did not finish; the store is incomplete, or its manifest hash differs at the end from the one recorded at the run's start; a receipt whose `receivedAt` or HTTP `Date` is not later than the saved publication time; fewer than 12 valid windows; a failed exact check |
 | **PASSED AND ROBUST** | mean above 0, confirmation p below the bar, and both robustness checks pass |
 | **PASSED AT DEFAULT COSTS ONLY** | mean above 0 and p below the bar, and at least one robustness check fails; which one is named |
 | **NOT PASSED** | the mean is not above 0 or p is not below the bar |
+
+**Refused before the run starts.** The run command first checks, without reading the held-out store, that the
+Stage A record is filled in; that the fence's hash equals the record's and its fields equal the nominee's; that
+`research/HELDOUT_RESULTS.md` starts with the two saved lines (step 3 of Stage A) and the run-by time has not
+passed; that the tracked files equal S's outside the contract, the results file and `research/heldout/`, and that
+no untracked file exists; that no result is already on record; and that a held-out store exists in its directory.
+If any check fails it stops with every reason and writes nothing: the held-out data has not been read, so no run has
+happened. A run-by time that has passed means NOT RUN (Stop conditions). Only after these checks does it write
+`research/heldout/started.json` and read the store.
 
 Beside every label, wherever it is printed, stands the **buy-and-hold reading**: `buyAndHoldReading(r, b)` in
 `research/stats.mjs` (default resamples and seed) with `b` the comparison account's return in the same layout.
@@ -290,12 +305,13 @@ What this means:
 ### Stage A: before any held-out candle is fetched for the run
 
 1. Write and commit, as specification **S**: this file with its open decisions settled; the fixed-range held-out
-   fetch command; the run command (which reads the setting from the fence, as above); the one-minute-delay variant;
-   tests of all three on synthetic data (`research/synthetic.mjs`, `research/test-store.mjs`), including tests that
-   the command refuses any range but the fixed one and refuses `.research-data/`, that the exploration's code still
-   refuses held-out buckets, that the 15-slot layout gives a different p from a compacted 14-value array on a
-   fixture where they disagree, and that the settings hash recomputes. `npm run test:research` and
-   `scripts/verify.sh` pass at S.
+   fetch command (`research/fetch-heldout.mjs`); the run command (`research/heldout-run.mjs`, which reads the
+   setting from the fence, as above); the one-minute-delay variant (`research/fastsim.mjs`); tests of all three on
+   synthetic data (`research/heldout.test.mjs`, with `research/synthetic.mjs` and `research/test-store.mjs`),
+   including tests that the command refuses any range but the fixed one and refuses `.research-data/`, that the
+   exploration's code still refuses held-out buckets, that the 15-slot layout gives a different p from a compacted
+   14-value array on a fixture where they disagree, and that the settings hash recomputes. `npm run test:research`
+   and `scripts/verify.sh` pass at S.
 2. J approves S explicitly, by its full commit hash. Approving S also authorizes Stage B: J may decline to approve
    S, but cannot approve it with Stage B withheld.
 3. In a later commit **F**, fill only the Stage A record below and set the status to FROZEN. Publish S and F on
@@ -303,7 +319,9 @@ What this means:
    merge time. After the merge, the step-4 reviewer reads the GitHub-recorded time of the publication (the pull
    request's merge time, or the push event time from the GitHub API), which commit authors cannot set, and saves it,
    with the run-by date (14 days later), as the first lines of `research/HELDOUT_RESULTS.md`, committed on `main`
-   before any held-out fetch. A commit date, a branch push or a self-written time is not evidence.
+   before any held-out fetch. A commit date, a branch push or a self-written time is not evidence. The two lines are
+   exactly `Publication time (GitHub-recorded): <time>` and `Run by: <time>`, each time in UTC as ISO 8601 ending in
+   `Z` (for example `2026-12-20T15:04:05Z`), the second exactly 14 days after the first.
 4. A reviewer that did not write S checks: the settings hash recomputes from S; S and F are reachable from `main`
    with the saved publication time; F changes only the record and status; no held-out store exists in this
    environment at F's time.
@@ -311,13 +329,15 @@ What this means:
 ### Stage B: run once, by the run-by date
 
 1. Check out the commit on `main` that holds F and the saved publication time. Outside
-   `research/HELDOUT_CONTRACT.md` and `research/HELDOUT_RESULTS.md` its tracked files must equal S's
-   (`git diff --quiet <S> -- . ':!research/HELDOUT_CONTRACT.md' ':!research/HELDOUT_RESULTS.md'`); that is what
-   "code mismatch with S" means in the Labels table. Fetch the held-out range with S's command; keep every
-   attempt's receipts (Data, "Fetched once").
-2. Run S's run command once. It records the store's manifest hash first, then writes
-   `research/heldout/result.json` and `research/HELDOUT_RESULTS.md` with the label, the buy-and-hold reading, every
-   reported figure, the settings hash, the code and data hashes, and every deviation.
+   `research/HELDOUT_CONTRACT.md`, `research/HELDOUT_RESULTS.md` and `research/heldout/` its tracked files must
+   equal S's (`git diff --quiet <S> -- . ':!research/HELDOUT_CONTRACT.md' ':!research/HELDOUT_RESULTS.md'
+   ':!research/heldout'`), and no untracked file may exist; the run command checks both before it starts. Fetch the
+   held-out range with S's command, `node research/fetch-heldout.mjs` from the repository root; keep every attempt's
+   receipts (Data, "Fetched once").
+2. Run S's run command once, `node research/heldout-run.mjs` from the repository root. It records the store's
+   manifest hash first, then writes `research/heldout/result.json` and `research/HELDOUT_RESULTS.md` with the label,
+   the buy-and-hold reading, every reported figure, the settings hash, the code and data hashes, and every
+   deviation.
 3. A reviewer that did not write the run code recomputes the label and the buy-and-hold reading from the saved
    per-window returns, and checks that the settings hash in the result equals the Stage A record.
 4. Commit the result whatever it says, and add it to `docs/HOW_THIS_WAS_BUILT.md` with its evidence grade.
@@ -340,17 +360,16 @@ checks.
   cannot then be tested on these windows.
 - No settings exploration on held-out data, ever.
 
-## Open decisions for J (all must be settled in S)
+## Decisions (settled by J on 2026-12-10, "go with your recommendations")
 
-1. **Bar:** p < 0.05 (recommended: one pre-registered hypothesis; 70% power at the confirmation-set effect), or the
-   stricter 0.025 (48% power; roughly half the false passes with independent windows, about a third fewer under
-   regimes: 15.1% against 23.3%).
-2. **H13:** exclude (recommended), or include, which means scoring a window on which R-family settings were already
-   simulated during testing.
-3. **Exposure:** accept the unknown exposure as stated, plus any windows dropped under the documented-prior-look
-   rule, each with its reference.
-4. **Approval:** approve S by its commit hash, which also authorizes the run (Stage A step 2), and publication of S
-   and F on `main`.
+1. **Bar:** p < 0.05: one pre-registered hypothesis, 70% power at the confirmation-set effect. (The alternative was
+   0.025: 48% power, roughly half the false passes with independent windows, about a third fewer under regimes.)
+2. **H13:** excluded. (Including it would have meant scoring a window on which R-family settings were already
+   simulated during testing.)
+3. **Exposure:** the unknown exposure is accepted as stated. No repository file, commit or saved run documents a
+   prior look at any held-out date, so no window is dropped under the documented-prior-look rule.
+4. **Still open: approval.** J approves S by its commit hash, which also authorizes the run (Stage A step 2), and
+   publication of S and F on `main`.
 
 ## Stage A freeze record (empty until J approves)
 
@@ -360,9 +379,9 @@ Authorization scope:  approve S, which authorizes Stage B
 Specification S:      <full commit hash>
 Freeze recorded at:   <UTC time; this block is committed later as F>
 Pinned settings hash: <sha256 of S's JSON fence bytes, rule above>
-Windows:              H0-H12, H14 (H13 excluded as already seen), minus any dropped under the exposure rule
-Bar:                  mean > 0 and confirmation p < <0.05 or as settled in S>; at least 12 valid windows
-Exposure:             <J's acceptance, plus any windows dropped under the documented-prior-look rule, with references>
+Windows:              H0-H12, H14 (H13 excluded as already seen); none dropped under the exposure rule
+Bar:                  mean > 0 and confirmation p < 0.05; at least 12 valid windows
+Exposure:             accepted as stated by J on 2026-12-10
 Held-out store:       none in this environment at F (checked by: <reviewer>)
 Publication:          <pull request of S and F; its GitHub-recorded merge time is saved after the merge by the
                       Stage A reviewer in research/HELDOUT_RESULTS.md, not here>

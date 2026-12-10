@@ -155,7 +155,7 @@ function planAsset(market, prepared, s, c, a, asset) {
   }
 }
 
-function run(prepared, s, c, detail) {
+function run(prepared, s, c, detail, delayed = false) {
   const n = prepared.shared, mids = [prepared.close.BTC, prepared.close.LINK];
   const fee = c.fee, feeDown = 1 - fee, feeUp = 1 + fee;
   const sellFactor = 1 - c.half, sellSlip = 1 - c.slip, buyFactor = 1 + c.half, buySlip = 1 + c.slip;
@@ -214,7 +214,20 @@ function run(prepared, s, c, detail) {
     if (!detail && !(qty[0] > 0 || qty[1] > 0 || stopped[0] || stopped[1] || ratioBTC[k] > required || ratioLINK[k] > required))
       continue;
     const i = schedule[k];
-    if (!s.holdThrough) {
+    if (delayed) {
+      // The one-minute delay of research/HELDOUT_CONTRACT.md (robustness check 2), not the engine: the buy tests
+      // are this decision's, unchanged; its trades are made at the fill frame f = i + 1, the next shared minute
+      // whatever the gap, in the engine's order there (sell everything, size the budget from the cash after those
+      // sells, then BTC and LINK at f's quotes). When f is the window's last frame, or is at or after the next
+      // decision frame, the trades are not made: positions stay until that decision's own trades or the close-out.
+      const f = i + 1, next = k + 1 < decisions ? schedule[k + 1] : n - 1;
+      if (f < n - 1 && f < next) {
+        sell(0, f); sell(1, f);
+        const budget = cash * allocation;
+        if (wantsBuy(0, k)) buy(0, f, budget);
+        if (wantsBuy(1, k)) buy(1, f, budget);
+      }
+    } else if (!s.holdThrough) {
       // engine ingest: close everything, size the budget once from cash, then BTC and LINK in order.
       sell(0, i); sell(1, i);
       const budget = cash * allocation;
@@ -303,11 +316,16 @@ function benchmark(mids, n, initial, c) {
 // fills and fees count every buy and sell of the paper account (not the comparison account); stops counts
 // stop-loss events; decisions counts scheduled decision frames; buys counts buy fills; exposure is the share of
 // scored frames after whose processing the asset is held.
+// options.delayed = true runs the one-minute-delay variant of research/HELDOUT_CONTRACT.md (see run()): only for a
+// setting without hold-through and without a stop loss, the setting that contract tests. It is not an engine rule
+// and nothing checks it against the engine; its answer sheet is the hand-computed cases in research/heldout.test.mjs.
 export function simulate(market, prepared, setting, costs, options = {detail: false}) {
-  const s = readSetting(setting), c = readCosts(costs), reason = refusal(market, prepared, s);
+  const s = readSetting(setting), c = readCosts(costs), delayed = options?.delayed === true;
+  if (delayed && (s.holdThrough || s.stopLossBps !== 0)) fail('The one-minute delay is defined only without hold-through and without a stop loss');
+  const reason = refusal(market, prepared, s);
   if (reason) return {valid: false, invalidReason: reason};
   plan(market, prepared, s, c);
-  return run(prepared, s, c, options?.detail === true);
+  return run(prepared, s, c, options?.detail === true, delayed);
 }
 
 // Many settings on one window: settings that share horizon, lookback/span, reversal and btcLed share one plan.
