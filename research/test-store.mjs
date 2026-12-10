@@ -10,29 +10,19 @@
 // is fixed and whose 200 ms pauses on the exchange's host pass at once; nothing in the caller's process is changed.
 // The caller waits for the worker (Atomics.wait), so writeTestStore is synchronous.
 import {realpathSync, rmSync} from 'node:fs';
-import {basename, dirname, join, resolve, sep} from 'node:path';
+import {resolve, sep} from 'node:path';
 import {MessageChannel, Worker, isMainThread, receiveMessageOnPort, workerData} from 'node:worker_threads';
-import {ASSETS, CHUNK, EXCHANGE_ORIGIN, EXPLORATION, LOOPBACK_SOURCE, MINUTE, RANGES, ROW_VALUES, SOURCE,
-  assertRange, monthKey, monthPaths, monthRange, rangeMonths, readManifest} from './dataset.mjs';
+import {ASSETS, CHUNK, EXCHANGE_ORIGIN, EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RANGES, ROW_VALUES, SOURCE,
+  assertRange, monthKey, monthPaths, monthRange, rangeMonths, readManifest, realTarget} from './dataset.mjs';
 import {fetchRange} from './fetch-candles.mjs';
 
 // The default clock of a test store: later than every bucket of the exploration range, so its answers are dated.
 export const TEST_STORE_NOW = Date.parse('2026-11-19T07:57:37.000Z');
+// The default clock of a held-out test store: a week after the held-out range's last close, so its answers are dated.
+export const HELDOUT_TEST_STORE_NOW = HELDOUT.to + 7 * 24 * 60 * MINUTE;   // 2026-12-02T00:00:00.000Z
 const WAIT_MS = 60000;                      // the longest writeTestStore waits for its worker (a whole store takes about 1 s)
 const PUBLIC_PAUSE_MS = 200;                // the fetcher's least pause on the exchange's host, passed at once in the worker
 const iso = t => new Date(t).toISOString();
-
-// Where a directory is, or would be once created: the real path of its nearest existing ancestor with the rest of
-// the path added, so that a symbolic link to the default store is found out. (A link whose target does not exist
-// cannot be written through: creating a directory through it fails.)
-function realTarget(path) {
-  const rest = [];
-  for (let at = resolve(path); ; at = dirname(at)) {
-    try { return join(realpathSync(at), ...rest.reverse()); } catch {}
-    if (dirname(at) === at) return resolve(path);
-    rest.push(basename(at));
-  }
-}
 
 // A month's rows as the store holds them, checked and packed: ROW_VALUES numbers a row.
 function packRows(asset, month, rows, range = EXPLORATION) {
@@ -75,7 +65,8 @@ function packRows(asset, month, rows, range = EXPLORATION) {
 //                          07:57:37 GMT"; false: no answer carries one (httpDate null in every receipt); or a
 //                          function (asset, month, index) -> boolean deciding it per answer, index counting the
 //                          month's requests from 0 in the fetcher's order (bucket starts from + index * 299 min).
-//   now = TEST_STORE_NOW   milliseconds, a safe integer: every receipt's receivedAt and every entry's fetchedAt, and
+//   now = TEST_STORE_NOW (HELDOUT_TEST_STORE_NOW with range HELDOUT, 2026-12-02T00:00:00.000Z)
+//                          milliseconds, a safe integer: every receipt's receivedAt and every entry's fetchedAt, and
 //                          the time the Date header states (to the second). The default, 2026-11-19T07:57:37.000Z,
 //                          is later than every bucket, so with dated answers an exchange-labelled store is usable.
 //   loopbackUrl = 'http://127.0.0.1:9'   with LOOPBACK_SOURCE, the base URL the fetcher is given (its rule: http on
@@ -85,8 +76,8 @@ function packRows(asset, month, rows, range = EXPLORATION) {
 // first, which is how the fetcher is told to fetch a month again. Refused, before anything is written: the default
 // store (.research-data under the working directory, compared by real path, so also through a symbolic link) and
 // any directory inside it.
-export function writeTestStore(dir, {rowsFor, source, range = EXPLORATION, months, assets = ASSETS, dated = true, now = TEST_STORE_NOW,
-  loopbackUrl = 'http://127.0.0.1:9'} = {}) {
+export function writeTestStore(dir, {rowsFor, source, range = EXPLORATION, months, assets = ASSETS, dated = true,
+  now = range === HELDOUT ? HELDOUT_TEST_STORE_NOW : TEST_STORE_NOW, loopbackUrl = 'http://127.0.0.1:9'} = {}) {
   if (typeof dir !== 'string' || !dir) throw new Error('writeTestStore: dir must be a path');
   assertRange(range);
   const target = realTarget(dir);
@@ -95,7 +86,7 @@ export function writeTestStore(dir, {rowsFor, source, range = EXPLORATION, month
     if (target === store || target.startsWith(store + sep))
       throw new Error(`writeTestStore: ${dir} is the default store ${defaultDir} or inside it; a test store is never written there; refused`);
   }
-  months ??= rangeMonths(range);
+  if (months === undefined) months = rangeMonths(range);
   if (typeof rowsFor !== 'function') throw new Error('writeTestStore: rowsFor must be a function (asset, month) -> rows');
   if (source !== SOURCE && source !== LOOPBACK_SOURCE) throw new Error('writeTestStore: source must be SOURCE or LOOPBACK_SOURCE, the labels the fetcher writes');
   const all = rangeMonths(range);

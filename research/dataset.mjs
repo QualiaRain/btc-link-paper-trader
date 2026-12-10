@@ -35,8 +35,8 @@
 //   The loader (readMonth, loadSeries) checks a receipts file by hash and line count only. What the receipts say
 //   is read by storeCompleteness, once, before the study runs.
 import {createHash} from 'node:crypto';
-import {existsSync, readFileSync, readdirSync} from 'node:fs';
-import {join, relative, sep} from 'node:path';
+import {existsSync, readFileSync, readdirSync, realpathSync} from 'node:fs';
+import {basename, dirname, join, relative, resolve, sep} from 'node:path';
 
 export const MINUTE = 60000;
 export const ASSETS = ['BTC', 'LINK'];
@@ -82,6 +82,30 @@ export const HELDOUT_TO = Date.parse('2026-11-25T00:00:00Z');
 export const HELDOUT = Object.freeze({name: 'held-out', from: HELDOUT_FROM, to: HELDOUT_TO, dir: '.heldout-data',
   format: 'paper-trail-heldout-candles-v1', fetcher: 'research/fetch-heldout.mjs'});
 export const RANGES = Object.freeze([EXPLORATION, HELDOUT]);
+
+// Where a directory is, or would be once created: the real path of its nearest existing ancestor with the rest of
+// the path added, so that a symbolic link to a store is found out. Used to refuse one range's store as another's.
+export function realTarget(path) {
+  const rest = [];
+  for (let at = resolve(path); ; at = dirname(at)) {
+    try { return join(realpathSync(at), ...rest.reverse()); } catch {}
+    if (dirname(at) === at) return resolve(path);
+    rest.push(basename(at));
+  }
+}
+// True when `dir` is `store` or lies inside it, compared by real path.
+export const insideStore = (dir, store) => { const target = realTarget(dir), root = realTarget(store); return target === root || target.startsWith(root + sep); };
+
+// The held-out range's append-only log of every HTTP answer and failed attempt (research/HELDOUT_CONTRACT.md, Data,
+// "Fetched once": "every attempt's receipts are kept"): attempts/<run start>-<pid>.jsonl in the store directory,
+// one file per fetch run, written by fetchRange for every range but the exploration's and never rewritten. Its
+// files are part of a held-out store, not strays.
+export const ATTEMPTS_DIR = 'attempts';
+export const attemptLogs = dir => {
+  let names = [];
+  try { names = readdirSync(join(dir, ATTEMPTS_DIR)).filter(name => name.endsWith('.jsonl')).sort(); } catch {}
+  return names.map(name => join(dir, ATTEMPTS_DIR, name));
+};
 
 export function assertRange(range) {
   if (!RANGES.includes(range)) throw new Error('range must be EXPLORATION or HELDOUT from research/dataset.mjs');
@@ -559,8 +583,9 @@ export function storeCompleteness(dir = DEFAULT_DIR, range = EXPLORATION) {
       `writes; delete its entry from manifest.json, and candles/${asset}/${month}.f64 and receipts/${asset}/${month}.jsonl where they exist, in the store directory`});
   const named = new Set([manifestPath(dir), `${manifestPath(dir)}.tmp`, ...Object.entries(manifest.assets).flatMap(([asset, block]) =>
     Object.keys(block.months).flatMap(month => Object.values(monthPaths(dir, asset, month))))]);
+  const logs = range === EXPLORATION ? new Set() : new Set(attemptLogs(dir));
   for (const {path, link} of entriesUnder(dir)) {
-    if (named.has(path)) continue;
+    if (named.has(path) || (!link && logs.has(path))) continue;
     const parts = relative(dir, path).split(sep);
     // A link may stand for a directory of this store moved elsewhere: deleting it would cost a fetch of all it held.
     problems.push({asset: parts.at(-2) ?? '', month: parts.at(-1).split('.')[0], problem: `not in the manifest: ${parts.join('/')} is ` +

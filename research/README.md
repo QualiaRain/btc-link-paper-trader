@@ -130,6 +130,10 @@ Every number below comes from synthetic prices or the bundled sample.
   15-slot layout, the labels' bars, the one-minute delay against hand-computed answers, one whole run in a
   temporary repository, and INVALID for receipts older than publication, an unfinished earlier run and an
   incomplete store. The exploration's fetcher, loader and study still refuse every bucket from `2025-09-30T00:00Z`.
+  Three reviewer agents then attacked that code and 19 findings were confirmed and fixed (the run could be repeated
+  after deleting its output, a backdated publication time was accepted, the record left out derived runs). During
+  that review a deliberately broken copy of the code fetched real held-out candles into a temporary directory, which
+  the reviewer deleted unopened; the contract records it for J, and the tests now run with the network blocked.
 
 The exploration fetch reached the live exchange once, on 2026-12-10: 20,300 requests, every month complete, every
 answer dated. The held-out fetch has never run.

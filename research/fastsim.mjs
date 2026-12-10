@@ -220,6 +220,8 @@ function run(prepared, s, c, detail, delayed = false) {
       // whatever the gap, in the engine's order there (sell everything, size the budget from the cash after those
       // sells, then BTC and LINK at f's quotes). When f is the window's last frame, or is at or after the next
       // decision frame, the trades are not made: positions stay until that decision's own trades or the close-out.
+      // Frame i is marked with the positions before the delayed trades; the scan below marks f after them.
+      if (detail) mark(i);
       const f = i + 1, next = k + 1 < decisions ? schedule[k + 1] : n - 1;
       if (f < n - 1 && f < next) {
         sell(0, f); sell(1, f);
@@ -248,7 +250,7 @@ function run(prepared, s, c, detail, delayed = false) {
       if (btc && !(qty[0] > 0)) buy(0, i, budget);
       if (link && !(qty[1] > 0)) buy(1, i, budget);
     }
-    if (detail) mark(i);
+    if (detail && !delayed) mark(i);
     // Frames after this decision up to the next decision frame (or the completion frame): only a stop loss can
     // change the account there, so they are visited only while a stop could fire, or for the detail marks.
     const next = k + 1 < decisions ? schedule[k + 1] : n - 1;

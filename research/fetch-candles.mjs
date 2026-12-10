@@ -50,12 +50,12 @@
 // of its own, and never the default store; it is refused otherwise, before any request. The command line passes no
 // fetchImpl. (A stub's answers also carry no HTTP date unless it adds one, and storeCompleteness reports an
 // exchange-labelled month whose receipts have none.)
-import {mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
-import {dirname, resolve} from 'node:path';
+import {appendFileSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {ASSETS, CHUNK, EXCHANGE_ORIGIN, EXPLORATION, LOOPBACK_SOURCE, MINUTE, RANGES, ROW_BYTES,
-  SOURCE, assertBucketAllowed, assertRange, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth,
+import {ASSETS, ATTEMPTS_DIR, CHUNK, EXCHANGE_ORIGIN, EXPLORATION, LOOPBACK_SOURCE, MINUTE, RANGES, ROW_BYTES,
+  SOURCE, assertBucketAllowed, assertRange, insideStore, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth,
   receiptDated, sha256Hex} from './dataset.mjs';
 
 // Defined in dataset.mjs, where storeCompleteness holds a store's label and receipts against them: the two source
@@ -145,8 +145,7 @@ const duration = ms => {
 // first failure, leaving every month completed so far in place. `fetchImpl` defaults to Node's fetch; a call that
 // supplies one must name a dir other than the default store (see THE DEFAULT STORE above).
 // The exploration's fetcher: always the exploration range (a `range` option, if given, is ignored).
-export function fetchCandles(options = {}) {
-  const {range, ...rest} = options ?? {};
+export async function fetchCandles({range, ...rest} = {}) {
   return fetchRange(EXPLORATION, rest);
 }
 
@@ -174,9 +173,10 @@ export async function fetchRange(range, {from: fromDay, to: toDay, assets = ASSE
   if (!Array.isArray(assets) || !assets.length || new Set(assets).size !== assets.length || !assets.every(a => ASSETS.includes(a)))
     throw new Error(`assets must be a non-empty list without repeats from ${ASSETS.join(', ')}`);
   if (typeof dir !== 'string' || !dir) throw new Error('dir must be a path');
-  for (const other of RANGES) if (other !== range && resolve(dir) === resolve(other.dir))
-    throw new Error(`${dir} is the ${other.name} store ${other.dir}; the ${range.name} range is never written there; refused`);
-  if (suppliedFetch !== undefined && resolve(dir) === resolve(range.dir))
+  // Compared by real path, so a symbolic link to another range's store, or a directory inside it, is refused too.
+  for (const other of RANGES) if (other !== range && insideStore(dir, other.dir))
+    throw new Error(`${dir} is the ${other.name} store ${other.dir} or inside it; the ${range.name} range is never written there; refused`);
+  if (suppliedFetch !== undefined && insideStore(dir, range.dir))
     throw new Error(`a caller-supplied fetchImpl must come with a dir of its own, other than the default store ${range.dir}: ` +
       'what a stub answers is never written there; refused');
   // Waits: each a finite number inside [0, MAX_WAIT_MS] (see LIMITS above), with a floor for the public host.
@@ -215,6 +215,15 @@ export async function fetchRange(range, {from: fromDay, to: toDay, assets = ASSE
   const total = assets.reduce((sum, asset) => sum + todo[asset].reduce((n, plan) => n + plan.chunks.length, 0), 0);
   const began = performance.now(), stop = {error: null}, requests = Object.fromEntries(assets.map(a => [a, 0]));
   let done = 0, undatedShown = false;
+  // Every range but the exploration's keeps an append-only log of every answer and every failed attempt, one file
+  // per run (research/dataset.mjs ATTEMPTS_DIR): refetching a month replaces its receipts file, never this log.
+  const attemptLog = range === EXPLORATION ? null
+    : join(dir, ATTEMPTS_DIR, `${iso(Date.now()).replace(/[:.]/g, '-')}-${process.pid}.jsonl`);
+  const logAttempt = entry => {
+    if (!attemptLog) return;
+    mkdirSync(dirname(attemptLog), {recursive: true});
+    appendFileSync(attemptLog, JSON.stringify(entry) + '\n');
+  };
 
   // replay.js `request`, with maxAttempts, backoffMs and timeoutMs as parameters and Retry-After honoured.
   async function request(url, label) {
@@ -237,12 +246,18 @@ export async function fetchRange(range, {from: fromDay, to: toDay, assets = ASSE
           // A fixed text: the parser's own message quotes the body, and no response text belongs in an error.
           try { rows = JSON.parse(utf8.decode(body)); }
           catch { failure = new Error(`invalid JSON (${body.length} bytes)`); failure.retryable = false; }
-          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: Date.now(), httpDate: response.headers.get('date'),
-            sha256: sha256Hex(body), rowCount: Array.isArray(rows) ? rows.length : 0, attempts: attempt + 1}};
+          if (!failure) {
+            const receipt = {url, receivedAt: Date.now(), httpDate: response.headers.get('date'), sha256: sha256Hex(body),
+              rowCount: Array.isArray(rows) ? rows.length : 0, attempts: attempt + 1};
+            logAttempt({...receipt, status: response.status});
+            return {rows, retries: attempt, receipt};
+          }
         }
+        if (failure) logAttempt({url, at: Date.now(), httpDate: response.headers.get('date'), status: response.status, error: failure.message});
       } catch (error) {
         failure = new Error(controller.signal.aborted ? `timed out after ${timeoutMs} ms`
           : `network error (${error?.cause?.code ?? error?.cause?.message ?? error?.message ?? error})`);
+        logAttempt({url, at: Date.now(), httpDate: null, status: null, error: failure.message});
       } finally { clearTimeout(timer); }
       if (attempt === maxAttempts - 1 || failure.retryable === false)
         throw new Error(`${label}: ${failure.message} on attempt ${attempt + 1} of ${maxAttempts}: ${url}`);

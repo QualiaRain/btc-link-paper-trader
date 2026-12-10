@@ -11,17 +11,32 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {EXPLORATION, HELDOUT, MINUTE, RESERVED_FROM, SOURCE, bucketAllowed, loadSeries, rangeMonths, readManifest,
-  storeCompleteness} from './dataset.mjs';
+import {EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RESERVED_FROM, SOURCE, attemptLogs, bucketAllowed, loadSeries, rangeMonths,
+  readManifest, storeCompleteness} from './dataset.mjs';
 import {fetchCandles, fetchRange} from './fetch-candles.mjs';
 import {fetchHeldout} from './fetch-heldout.mjs';
 import {simulate} from './fastsim.mjs';
-import {confirmationP} from './stats.mjs';
+import {runEngine} from './engine-run.mjs';
+import {buyAndHoldReading, confirmationP, mean} from './stats.mjs';
 import {syntheticMarket} from './synthetic.mjs';
-import {writeTestStore} from './test-store.mjs';
+import {HELDOUT_TEST_STORE_NOW, writeTestStore} from './test-store.mjs';
 import {prepareWindow} from './windows.mjs';
-import {BAR, FILES, MIN_VALID_WINDOWS, PUBLICATION_LINE, RUN_BY_LINE, WINDOWS, evaluate, heldoutWindows, labelOf, pinnedFence,
+import {BAR, EXACT_TOLERANCE, FILES, FIRST_CLOSE_READ, MIN_VALID_WINDOWS, PUBLICATION_LINE, RUN_BY_LINE, SEED, WINDOWS, compareWindow,
+  evaluate, heldoutWindows, labelOf, pinnedFence, receiptsReview,
   preflight, readingOf, runHeldout, savedPublication, settingProblems, stageARecord} from './heldout-run.mjs';
+
+// Offline in this process whatever the code under test does: a regression that let a refused fetch through must
+// fail its test, not fetch held-out candles (the contract forbids that before Stage B). Loopback stays reachable.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, ...rest) => {
+  const {hostname, origin} = new URL(String(url));
+  if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`offline test: a request to ${origin} was attempted`);
+  return realFetch(url, ...rest);
+};
+// Spawned commands get a dead proxy, so they cannot reach the network either.
+const OFFLINE_ENV = {...process.env, HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9',
+  http_proxy: 'http://127.0.0.1:9', NODE_USE_ENV_PROXY: '1'};
+const never = async () => { throw new Error('a refused fetch made a request'); };
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CONTRACT = fs.readFileSync(path.join(ROOT, FILES.contract), 'utf8');
@@ -63,14 +78,23 @@ test('a fence that differs from the nominee or from COSTS.default is reported, f
   assert.match(settingProblems({setting: SETTING, costs: COSTS}, {nominees: []}).join(), /has no nominee/);
 });
 
-test('the Stage A record is empty in the draft and is read field by field once filled', () => {
-  assert.equal(stageARecord(CONTRACT).filled, false);
+test('the Stage A record is empty in the draft, is read field by field once filled, and names every missing item', () => {
+  const draft = stageARecord(CONTRACT);
+  assert.equal(draft.filled, false);
+  assert.equal(draft.problems.length, 5, draft.problems.join('; '));   // all but the authorization scope, pre-filled
   const filled = fillRecord(CONTRACT, 'a'.repeat(40), 'b'.repeat(64));
   const record = stageARecord(filled);
+  assert.deepEqual(record.problems, []);
   assert.equal(record.filled, true);
   assert.equal(record.S, 'a'.repeat(40));
   assert.equal(record.settingsHash, 'b'.repeat(64));
-  assert.equal(stageARecord(fillRecord(CONTRACT, 'a'.repeat(39), 'b'.repeat(64))).filled, false);
+  const missing = (text, pattern) => assert.match(stageARecord(text).problems.join('\n'), pattern);
+  missing(fillRecord(CONTRACT, 'a'.repeat(39), 'b'.repeat(64)), /"Specification S" is not a full commit hash/);
+  missing(fillRecord(CONTRACT, 'a'.repeat(40), 'b'.repeat(63)), /"Pinned settings hash" is not 64 hex digits/);
+  missing(filled.replace('> **Status: FROZEN, not run.**', '> **Status: PROPOSED, not frozen, not run.**'), /status is not FROZEN/);
+  missing(filled.replace(/^Approved by:.*$/m, 'Approved by:          J, at <UTC time>, in <reference>'), /"Approved by" is not filled in/);
+  missing(filled.replace(/^Freeze recorded at:.*$/m, 'Freeze recorded at:   <UTC time>'), /"Freeze recorded at" is not a UTC time/);
+  missing(filled.replace(/^Authorization scope:.*$/m, 'Authorization scope:  approve S only'), /"Authorization scope" is not/);
 });
 
 test('the contract states the settled decisions the code implements', () => {
@@ -292,12 +316,14 @@ test('evaluate: windows below the coverage floor are dropped in place, and fewer
 // ---------------------------------------------------------------------------------------------------------------
 // The fetcher and the loader: the held-out range is its own, and the exploration's guard is unchanged.
 
-test('fetch-heldout takes no range: from, to and range are refused, and the command line has no such option', async () => {
-  await assert.rejects(fetchHeldout({from: '2025-10-01'}), /takes no from/);
-  await assert.rejects(fetchHeldout({to: '2026-11-25'}), /takes no to/);
-  await assert.rejects(fetchHeldout({range: EXPLORATION}), /takes no range/);
+test('fetch-heldout takes no range: from, to and range are refused, and the command line has no such option', async t => {
+  const dir = tmp(t);
+  await assert.rejects(fetchHeldout({from: '2025-10-01', dir, fetchImpl: never}), /takes no from/);
+  await assert.rejects(fetchHeldout({to: '2026-11-25', dir, fetchImpl: never}), /takes no to/);
+  await assert.rejects(fetchHeldout({range: EXPLORATION, dir, fetchImpl: never}), /takes no range/);
   for (const flag of ['--from', '--to', '--range', '--base-url']) {
-    const run = spawnSync(process.execPath, [path.join(ROOT, 'research/fetch-heldout.mjs'), flag, 'x'], {encoding: 'utf8', timeout: 20000});
+    const run = spawnSync(process.execPath, [path.join(ROOT, 'research/fetch-heldout.mjs'), flag, 'x'],
+      {encoding: 'utf8', timeout: 20000, cwd: dir, env: OFFLINE_ENV});
     assert.equal(run.status, 1, flag);
     assert.match(run.stderr, /Unknown option/);
   }
@@ -309,7 +335,7 @@ test('fetchRange(HELDOUT) refuses dates outside the held-out range and the explo
   await assert.rejects(fetchRange(HELDOUT, {from: '2026-11-24', to: '2026-11-26', dir, fetchImpl: never}), /after the held-out range.*no override/);
   await assert.rejects(fetchRange(HELDOUT, {dir: path.resolve(EXPLORATION.dir), fetchImpl: never}), /is the exploration store/);
   await assert.rejects(fetchRange(EXPLORATION, {from: '2025-09-01', to: '2025-09-02', dir: path.resolve(HELDOUT.dir), fetchImpl: never}), /is the held-out store/);
-  await assert.rejects(fetchRange({...HELDOUT}, {dir}), /range must be EXPLORATION or HELDOUT/);
+  await assert.rejects(fetchRange({...HELDOUT}, {dir, fetchImpl: never}), /range must be EXPLORATION or HELDOUT/);
   await assert.rejects(fetchCandles({from: '2025-09-29', to: '2025-10-01', dir, fetchImpl: never}), /reaches the reserved range.*no override/);
   await assert.rejects(fetchCandles({range: HELDOUT, from: '2025-10-01', to: '2025-10-02', dir, fetchImpl: never}), /reaches the reserved range/);
   assert.equal(fs.readdirSync(dir).length, 0);
@@ -349,8 +375,13 @@ test('the exploration loader still refuses a row whose bucket starts at 2025-09-
 // ---------------------------------------------------------------------------------------------------------------
 // The command: its gates, one run, the record.
 
+// The record as F fills it: status FROZEN, approval, S, freeze time, settings hash.
 function fillRecord(text, S, hash) {
-  return text.replace(/^Specification S:\s+.*$/m, `Specification S:      ${S}`).replace(/^Pinned settings hash:\s+.*$/m, `Pinned settings hash: ${hash}`);
+  return text.replace(/^> \*\*Status: PROPOSED, not frozen, not run\.\*\*/m, '> **Status: FROZEN, not run.**')
+    .replace(/^Approved by:\s+.*$/m, 'Approved by:          J, at 2026-12-01T00:00:00Z, in a test approval')
+    .replace(/^Specification S:\s+.*$/m, `Specification S:      ${S}`)
+    .replace(/^Freeze recorded at:\s+.*$/m, 'Freeze recorded at:   2026-12-01T00:00:00Z')
+    .replace(/^Pinned settings hash:\s+.*$/m, `Pinned settings hash: ${hash}`);
 }
 const gitIn = (dir, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
   {cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
@@ -377,7 +408,7 @@ function stageARepository(t, {published = PUBLISHED} = {}) {
 
 // One honest held-out store for the whole file, written once: every month of the range, both assets, the synthetic
 // market's minutes, answers dated a day after the publication time.
-let sharedStore = null;
+let sharedStore = null, sharedRows = null;
 function heldoutStore(t) {
   if (sharedStore) return sharedStore;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heldout-store-'));
@@ -393,8 +424,10 @@ function heldoutStore(t) {
     }
     return rows;
   };
-  writeTestStore(dir, {range: HELDOUT, source: SOURCE, rowsFor, now: PUBLISHED + DAY});
-  sharedStore = dir;
+  // The default clock of a held-out test store, a day after PUBLISHED: every answer is dated after publication.
+  assert.equal(HELDOUT_TEST_STORE_NOW, PUBLISHED + DAY);
+  writeTestStore(dir, {range: HELDOUT, source: SOURCE, rowsFor});
+  sharedStore = dir; sharedRows = rowsFor;
   return dir;
 }
 
@@ -419,7 +452,7 @@ test('preflight refuses, before reading the store and without writing anything, 
   {
     const {root} = stageARepository(t);
     fs.writeFileSync(path.join(root, FILES.contract), CONTRACT);                       // the record emptied again
-    refused(root, {}, /Stage A freeze record in the contract is not filled in/);
+    refused(root, {}, /status is not FROZEN[\s\S]*"Approved by" is not filled in/);
   }
   {
     const {root, S} = stageARepository(t);
@@ -492,4 +525,260 @@ test('INVALID: an earlier run that started and did not finish; and an incomplete
     assert.equal(result.label, 'INVALID');
     assert.match(result.invalidCauses[0], /^the store is incomplete: .*candle file unreadable/);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Second review: the loopholes, the record, the wiring and the boundaries.
+
+test('a result on record is never run again, even with research/heldout deleted, committed or not', t => {
+  const store = heldoutStore(t), run = Date.parse('2026-12-03T00:00:00Z');
+  {
+    const {root} = stageARepository(t);
+    runHeldout({root, dataDir: store, now: run, resamples: 500});
+    fs.rmSync(path.join(root, FILES.out), {recursive: true});
+    assert.throws(() => preflight({root, dataDir: store, now: run}), /already carries a label: a result is on record/);
+  }
+  {
+    const {root} = stageARepository(t);
+    runHeldout({root, dataDir: store, now: run, resamples: 500});
+    gitIn(root, 'add', '-A'); gitIn(root, 'commit', '-q', '-m', 'result');
+    fs.rmSync(path.join(root, FILES.out), {recursive: true});
+    fs.writeFileSync(path.join(root, FILES.results), publicationLines(PUBLISHED));
+    gitIn(root, 'commit', '-q', '-am', 'result removed');
+    const refusal = (() => { try { preflight({root, dataDir: store, now: run}); } catch (error) { return error.message; } return ''; })();
+    assert.match(refusal, /research\/heldout appears in the history: a run is on record/);
+    assert.match(refusal, /carried a label in an earlier commit: a result is on record/);
+  }
+});
+
+test('preflight: the record and the publication lines must be the committed ones, S an ancestor, nothing hidden from git', t => {
+  const store = heldoutStore(t), run = Date.parse('2026-12-03T00:00:00Z');
+  const refused = (root, pattern) => assert.throws(() => preflight({root, dataDir: store, now: run}), pattern);
+  {
+    const {root} = stageARepository(t);
+    fs.writeFileSync(path.join(root, FILES.results), publicationLines(PUBLISHED - 5 * DAY));   // backdated, not committed
+    refused(root, /differs from HEAD .*commit the record and the publication lines first/);
+  }
+  {
+    const {root} = stageARepository(t);
+    gitIn(root, 'checkout', '-q', '--orphan', 'elsewhere');
+    gitIn(root, 'commit', '-q', '-m', 'unrelated history');
+    refused(root, /S \([0-9a-f]{40}\) is not an ancestor of HEAD/);
+  }
+  {
+    const {root} = stageARepository(t);
+    gitIn(root, 'update-index', '--assume-unchanged', '.gitignore');
+    fs.appendFileSync(path.join(root, '.gitignore'), '# changed while hidden\n');
+    refused(root, /marked assume-unchanged or skip-worktree: \.gitignore/);
+  }
+  {
+    const {root} = stageARepository(t);
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), 'hidden.mjs\n');
+    fs.writeFileSync(path.join(root, 'hidden.mjs'), '');
+    refused(root, /untracked files exist: hidden\.mjs/);
+  }
+  {
+    const {root} = stageARepository(t);
+    const text = fs.readFileSync(path.join(root, FILES.contract), 'utf8').replace('> **Status: FROZEN, not run.**', '> **Status: PROPOSED, not frozen, not run.**');
+    fs.writeFileSync(path.join(root, FILES.contract), text);
+    gitIn(root, 'commit', '-q', '-am', 'status back to proposed');
+    refused(root, /status is not FROZEN/);
+  }
+});
+
+test('INVALID: a started marker that cannot be read, or one half written, counts as an earlier start', t => {
+  const store = heldoutStore(t), run = Date.parse('2026-12-03T00:00:00Z');
+  for (const [name, text] of [['started.json', '{not json'], ['started.json.tmp', '{}']]) {
+    const {root} = stageARepository(t);
+    fs.mkdirSync(path.join(root, FILES.out), {recursive: true});
+    fs.writeFileSync(path.join(root, FILES.out, name), text);
+    const result = runHeldout({root, dataDir: store, now: run, resamples: 500});
+    assert.equal(result.label, 'INVALID');
+    assert.match(result.invalidCauses[0], /^an earlier run started at unknown/);
+  }
+});
+
+test('the attempt log keeps an earlier fetch: a month refetched after publication is still INVALID if first fetched before', t => {
+  const store = heldoutStore(t), run = Date.parse('2026-12-03T00:00:00Z'), copy = tmp(t, 'heldout-copy-');
+  fs.cpSync(store, copy, {recursive: true});
+  assert.ok(attemptLogs(copy).length >= 1, 'the held-out fetch keeps an attempt log');
+  // Fetched before publication, then fetched again after it: the bound receipts are all late enough, the log is not.
+  writeTestStore(copy, {range: HELDOUT, source: SOURCE, months: ['2026-11'], rowsFor: sharedRows, now: PUBLISHED - DAY});
+  writeTestStore(copy, {range: HELDOUT, source: SOURCE, months: ['2026-11'], rowsFor: sharedRows, now: PUBLISHED + DAY});
+  assert.equal(storeCompleteness(copy, HELDOUT).usable, true, 'the store itself is complete and its attempt logs are not strays');
+  const review = receiptsReview(copy, PUBLISHED);
+  assert.ok(review.late.length > 0 && review.late.every(entry => entry.startsWith('attempts/')), review.late.slice(0, 3).join());
+  const {root} = stageARepository(t);
+  const result = runHeldout({root, dataDir: copy, now: run, resamples: 500});
+  assert.equal(result.label, 'INVALID');
+  assert.match(result.invalidCauses[0], /receipt\(s\) not later than the publication time \(attempts\//);
+});
+
+test('receipts: late in either field alone is late; failed attempts and a missing log are deviations, not causes', t => {
+  const store = heldoutStore(t), copy = tmp(t, 'heldout-copy-');
+  fs.cpSync(store, copy, {recursive: true});
+  const log = attemptLogs(copy)[0], at = iso(PUBLISHED + DAY);
+  const base = {url: 'https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60', sha256: 'a'.repeat(64), rowCount: 0, attempts: 1, status: 200};
+  const date = t2 => new Date(t2).toUTCString();
+  assert.deepEqual(receiptsReview(copy, PUBLISHED).late, []);
+  fs.appendFileSync(log, JSON.stringify({...base, receivedAt: PUBLISHED + DAY, httpDate: date(PUBLISHED)}) + '\n');
+  assert.equal(receiptsReview(copy, PUBLISHED).late.length, 1, 'an HTTP Date at the publication time is not later');
+  fs.appendFileSync(log, JSON.stringify({...base, receivedAt: PUBLISHED, httpDate: date(PUBLISHED + DAY)}) + '\n');
+  assert.equal(receiptsReview(copy, PUBLISHED).late.length, 2, 'a receive time at the publication time is not later');
+  fs.appendFileSync(log, JSON.stringify({...base, receivedAt: PUBLISHED + DAY, httpDate: null}) + '\n');
+  assert.equal(receiptsReview(copy, PUBLISHED).late.length, 3, 'an answer without an HTTP Date is not dated');
+  const clean = tmp(t, 'heldout-copy-');
+  fs.cpSync(store, clean, {recursive: true});
+  fs.appendFileSync(attemptLogs(clean)[0], JSON.stringify({url: base.url, at: PUBLISHED + DAY, httpDate: null, status: 503, error: 'HTTP 503'}) + '\n');
+  const review = receiptsReview(clean, PUBLISHED);
+  assert.deepEqual(review.late, []);
+  assert.match(review.deviations.join('\n'), /failed attempt: attempts\/.* \(HTTP 503\)/);
+  fs.rmSync(path.join(clean, 'attempts'), {recursive: true});
+  assert.match(receiptsReview(clean, PUBLISHED).deviations.join('\n'), /the store holds no attempt log/);
+  assert.equal(at.length > 0, true);
+});
+
+test('INVALID: the manifest changed while the run read it; a failed exact check reaches the label; the seed is pinned', t => {
+  const store = heldoutStore(t), run = Date.parse('2026-12-03T00:00:00Z');
+  {
+    const {root} = stageARepository(t), copy = tmp(t, 'heldout-copy-');
+    fs.cpSync(store, copy, {recursive: true});
+    const result = runHeldout({root, dataDir: copy, now: run, resamples: 500,
+      afterLoad: () => fs.appendFileSync(path.join(copy, 'manifest.json'), '\n')});
+    assert.equal(result.label, 'INVALID');
+    assert.deepEqual(result.invalidCauses, ['the store\'s manifest or attempt logs changed while the run read it']);
+    assert.ok(result.computedLabel, 'the label the run computed is kept beside INVALID');
+  }
+  {
+    const {root} = stageARepository(t);
+    let calls = 0;
+    const engine = (...args) => { const e = runEngine(...args); return calls++ === 3 ? {...e, fills: e.fills + 1} : e; };
+    const result = runHeldout({root, dataDir: store, now: run, resamples: 500, engine});
+    assert.equal(result.label, 'INVALID');
+    assert.match(result.invalidCauses.join(), /the exact check failed: H3: fills/);
+    assert.equal(result.seed, 20261118);
+    assert.equal(SEED, 20261118);
+  }
+});
+
+test('the exact check: outside the tolerance, a fill count, a refusal on one side, a different refusal; inside passes', () => {
+  const ran = {valid: true, invalidReason: null, finalValue: 1000, fills: 4};
+  const check = engine => { const exact = {compared: 0, refusedByBoth: 0, maxRelativeDifference: 0, problems: []}; compareWindow('H0', ran, engine, exact); return exact; };
+  assert.deepEqual(check({...ran, finalValue: 1000 * (1 + EXACT_TOLERANCE / 2)}).problems, []);
+  assert.match(check({...ran, finalValue: 1000 * (1 + 10 * EXACT_TOLERANCE)}).problems.join(), /finalValue/);
+  assert.match(check({...ran, fills: 5}).problems.join(), /fills 4 \(fast\) against 5/);
+  assert.match(check({valid: false, invalidReason: 'x'}).problems.join(), /the engine refused \(x\), the fast simulator ran/);
+  const refused = {valid: false, invalidReason: 'insufficient warmup'}, exact = {compared: 0, refusedByBoth: 0, maxRelativeDifference: 0, problems: []};
+  compareWindow('H0', refused, {valid: false, invalidReason: 'other'}, exact);
+  assert.equal(exact.problems.length, 1);
+  compareWindow('H1', refused, refused, exact);
+  assert.equal(exact.refusedByBoth, 1);
+  // Through evaluate, a disagreement on one window is an INVALID cause.
+  let calls = 0;
+  const result = evaluate({market: syntheticHeldout(), setting: SETTING, costs: COSTS, resamples: 200,
+    engine: (...args) => { const e = runEngine(...args); return calls++ === 0 ? {...e, finalValue: e.finalValue * (1 + 1e-6)} : e; }});
+  assert.match(result.invalid.join(), /the exact check failed: H0: finalValue/);
+});
+
+test('evaluate: the label and the reading read the right series; every derived run is recorded in full', () => {
+  const result = evaluate({market: syntheticHeldout(), setting: SETTING, costs: COSTS, resamples: 2000});
+  const column = key => Float64Array.from(result.perWindow.map(w => (w.valid ? w[key] : NaN)));
+  assert.equal(result.means.fee10, mean(column('rFee10')));
+  assert.equal(result.means.fee40, mean(column('rFee40')));
+  assert.equal(result.means.delay, mean(column('rDelay')));
+  assert.equal(result.means.sign, mean(column('rSign')));
+  const expected = labelOf({n: result.test.n, mean: result.test.mean, p: result.test.p, meanFee10: mean(column('rFee10')), meanDelay: mean(column('rDelay'))});
+  assert.equal(result.computedLabel, expected.computedLabel);
+  assert.deepEqual(result.failedChecks, expected.failedChecks);
+  const fit = buyAndHoldReading(column('r'), column('b'), {resamples: 2000, seed: 20261118});
+  for (const key of ['n', 'intercept', 'slope', 'p']) assert.equal(result.reading[key], fit[key]);
+  assert.equal(result.test.pResample, confirmationP(column('r'), {resamples: 2000, seed: 20261118}).pResample);
+  // The best two, by value, descending.
+  const values = [...column('r')].filter(x => x === x).sort((a, b) => b - a);
+  assert.equal(result.reported.meanWithoutBestTwo, mean(Float64Array.from(values.slice(2))));
+  const total = values.reduce((a, b) => a + b, 0);
+  assert.equal(result.reported.shareOfGainFromBestTwo, total > 0 ? (values[0] + values[1]) / total : NaN);
+  // Each valid window carries fills, fees, time in market and drawdown for every derived run, and the derivations.
+  for (const w of result.perWindow.filter(row => row.valid))
+    for (const key of ['fee10', 'fee40', 'delay', 'sign'])
+      for (const field of ['returnPct', 'fills', 'fees', 'maxDrawdownPct', 'exposure']) assert.ok(field in w.at[key], `${w.name} ${key} ${field}`);
+  assert.deepEqual(result.derived.fee10, {setting: SETTING, costs: {...COSTS, feeBps: 10}});
+  assert.deepEqual(result.derived.fee40, {setting: SETTING, costs: {...COSTS, feeBps: 40}});
+  assert.deepEqual(result.derived.delay, {setting: SETTING, costs: COSTS, options: {delayed: true}});
+  assert.deepEqual(result.derived.sign, {id: 'P-h5-l10-b160-s0', setting: {...SETTING, reversal: false}, costs: COSTS});
+});
+
+test('evaluate: the coverage floor is exactly 90% of shared minutes, and a window refused for warmup keeps its b', () => {
+  const market = syntheticHeldout(), windows = heldoutWindows(), expected = 28 * 1440, floor = Math.ceil(0.9 * expected);
+  const shared = w => {
+    const btc = new Set(market.BTC.time.filter(t => t >= w.start && t <= w.end));
+    return market.LINK.time.filter(t => t >= w.start && t <= w.end && btc.has(t));
+  };
+  // H2 keeps exactly the floor of shared minutes, H3 one fewer: drop LINK minutes until they do.
+  const drop = new Set();
+  for (const [w, keep] of [[windows[2], floor], [windows[3], floor - 1]]) shared(w).slice(keep).forEach(t => drop.add(t));
+  // H5: no data in the hour before it, so the rule is refused for warmup while the comparison account still runs.
+  const gap = t => t > windows[5].start - 61 * MINUTE && t < windows[5].start;
+  for (const asset of ['BTC', 'LINK']) {
+    const keep = market[asset].time.map(t => !(asset === 'LINK' && drop.has(t)) && !gap(t));
+    market[asset] = {time: market[asset].time.filter((_, i) => keep[i]), close: market[asset].close.filter((_, i) => keep[i])};
+  }
+  const result = evaluate({market, setting: SETTING, costs: COSTS, resamples: 200, exactCheck: false});
+  assert.equal(WINDOWS.minSharedFraction, 0.9);
+  assert.equal(result.perWindow[2].shared, floor);
+  assert.equal(result.perWindow[2].aboveFloor, true);
+  assert.equal(result.perWindow[3].reason, 'insufficient shared coverage');
+  assert.equal(result.perWindow[5].reason, 'insufficient warmup');
+  assert.equal(result.series.default[5], null);
+  assert.ok(Number.isFinite(result.series.b[5]), 'b is defined on a window above the floor that the rule could not run');
+});
+
+test('the run reads closes from 2025-09-30T23:00Z on, and nothing earlier', t => {
+  const store = heldoutStore(t);
+  assert.equal(iso(FIRST_CLOSE_READ), '2025-09-30T23:00:00.000Z');
+  const all = loadSeries(store, 'BTC', {range: HELDOUT}), read = loadSeries(store, 'BTC', {range: HELDOUT, fromClose: FIRST_CLOSE_READ});
+  assert.ok(all.time[0] < FIRST_CLOSE_READ && read.time[0] >= FIRST_CLOSE_READ);
+});
+
+test('one-minute delay: BTC and LINK bought at one decision share one budget sized after the sells; time in market counts from the fill', () => {
+  const start = Date.parse('2026-01-21T00:00:00Z'), last = 15;
+  const btcPrice = j => (j < 10 ? 50000 : j === 10 ? 45000 : 46000), linkPrice = j => (j < 10 ? 20 : j === 10 ? 18 : 18.5);
+  const series = {BTC: {time: [], close: []}, LINK: {time: [], close: []}};
+  for (let j = -60; j <= last; j++) {
+    const t = start + j * MINUTE;
+    series.BTC.time.push(t); series.BTC.close.push(btcPrice(j)); series.LINK.time.push(t); series.LINK.close.push(linkPrice(j));
+  }
+  const market = Object.fromEntries(Object.entries(series).map(([a, s]) => [a, {time: Float64Array.from(s.time), close: Float64Array.from(s.close)}]));
+  const prepared = prepareWindow(market, {start, end: start + last * MINUTE});
+  const result = simulate(market, prepared, SETTING, COSTS, {delayed: true, detail: true});
+  // Decision 10 buys both; the fill frame 11 sizes one budget (0.5 x 1000) for both; the close-out sells at 15.
+  const account = {cash: 1000, qty: 0};
+  buyAt(account, 46000, 500);
+  const btcQty = account.qty; account.qty = 0;
+  buyAt(account, 18.5, 500);
+  const linkQty = account.qty;
+  account.qty = btcQty; sellAt(account, 46000); account.qty = linkQty; sellAt(account, 18.5);
+  assert.equal(result.fills, 4);
+  assert.ok(Math.abs(result.finalValue - account.cash) <= 1e-9 * account.cash, `${result.finalValue} against ${account.cash}`);
+  // Held after frames 11 to 14 (the close-out frame 15 sells): 4 of 16 frames, not 5 (frame 10 is before the fill).
+  assert.equal(result.exposure.BTC, 4 / 16);
+  assert.equal(result.exposure.LINK, 4 / 16);
+});
+
+test('exploration behaviour kept: fetchCandles(null) is refused before any request; writeTestStore refuses months null', async t => {
+  await assert.rejects(fetchCandles(null), TypeError);
+  assert.throws(() => writeTestStore(tmp(t), {source: LOOPBACK_SOURCE, rowsFor: () => [], months: null}), /months must be/);
+});
+
+test('a link to another range\'s store is that store: fetchHeldout refuses a link to .research-data, fetchCandles one to .heldout-data', async t => {
+  const dir = tmp(t), explorationStore = path.resolve(EXPLORATION.dir), heldoutStoreDir = path.resolve(HELDOUT.dir);
+  fs.mkdirSync(explorationStore, {recursive: true});
+  fs.symlinkSync(explorationStore, path.join(dir, 'to-exploration'));
+  await assert.rejects(fetchHeldout({dir: path.join(dir, 'to-exploration'), fetchImpl: never}), /is the exploration store .* or inside it/);
+  await assert.rejects(fetchHeldout({dir: path.join(dir, 'to-exploration', 'sub'), fetchImpl: never}), /is the exploration store .* or inside it/);
+  // .heldout-data may not exist: a link to where it would be is still found out once it exists; here, a link to a
+  // directory inside a would-be store path is compared by its resolved path.
+  await assert.rejects(fetchCandles({from: '2025-09-01', to: '2025-09-02', dir: path.join(heldoutStoreDir, 'x'), fetchImpl: never}),
+    /is the held-out store .* or inside it/);
+  assert.equal(fs.existsSync(heldoutStoreDir), false, 'no held-out store was created in the working directory');
 });

@@ -89,9 +89,13 @@ nothing else: costs with `feeBps` 10, costs with `feeBps` 40, the one-minute-del
   one row, and has receipts from the exchange covering it (the checks of `research/dataset.mjs` `monthShortfall`,
   with these bounds in place of the exploration's). No `--allow-incomplete-store` override exists for this run.
 - **Fetched once.** Fetch attempts and retries are allowed only before the run command starts, and every attempt's
-  receipts are kept. The run command records the store's manifest SHA-256 before it computes any return and reads
-  only that store. Every receipt's `receivedAt` and HTTP `Date` must be later than the publication time saved after
-  Stage A (Procedure, step 3).
+  receipts are kept: besides each month's receipts file (replaced when a month is fetched again), the held-out fetch
+  appends every answer and every failed attempt to an attempt log in the store (`attempts/<run start>-<pid>.jsonl`,
+  never rewritten), so an earlier fetch leaves a trace a later one cannot remove. The run command records the
+  SHA-256 of the store's manifest and of every attempt log before it computes any return and reads only that store.
+  Every bound receipt and every logged answer must have a `receivedAt` and an HTTP `Date` later than the publication
+  time saved after Stage A (Procedure, step 3). Failed attempts, retried requests, months with empty answers or
+  without their last candle, and a store with no attempt log are recorded as deviations; they decide nothing.
 
 ## Windows (all of them; nothing is drawn)
 
@@ -150,6 +154,16 @@ longer test is a new contract on data after `2026-11-25`.
 - **What can be shown** is only that S and F were published on `main`, at a GitHub-recorded time, before the
   recorded held-out fetch, whose receipts are all later. It cannot show that nobody fetched or simulated held-out
   data by other means.
+- **A recorded accidental fetch, 2026-12-10.** While reviewing the code for this contract, a reviewer agent ran the
+  tests on a deliberately broken copy of the code (a mutation test, in a scratch directory). The break let one
+  refusal test reach the exchange, and it fetched real held-out candles for both assets, months 2025-09 through at
+  least 2026-06, into a temporary directory. By its own report the agent listed only file names and sizes, did not
+  open any candle or receipt, stopped the process and deleted the directory; no simulation ran on those rows and no
+  copy remains (a search of this environment found no held-out store from the exchange). Grade: **Self-reported**
+  by that agent; the deletion and the search were checked by the builder. The setting, windows, bar and labels were
+  already fixed in commits before it (`8998220` to `9e46bc7`), and nothing was changed because of it. The tests that
+  allowed it now run with the network blocked in-process and with a dead proxy for spawned commands, so a broken
+  refusal fails its test instead of fetching. J accepts or rejects this exposure in Stage A.
 
 ## The test (one hypothesis, one look)
 
@@ -197,16 +211,21 @@ INVALID is decided first and overrides every other label. Otherwise exactly one 
 
 | Label | When |
 |---|---|
-| **INVALID** | decided by S's run command itself, on these causes and no others: an earlier run that started (it left `research/heldout/started.json`) and did not finish; the store is incomplete, or its manifest hash differs at the end from the one recorded at the run's start; a receipt whose `receivedAt` or HTTP `Date` is not later than the saved publication time; fewer than 12 valid windows; a failed exact check |
+| **INVALID** | decided by S's run command itself, on these causes and no others: an earlier run that started (it left `research/heldout/started.json`, readable or not, or its half-written `.tmp`) and did not finish; the store is incomplete, or its manifest or an attempt log differs at the end from the one recorded at the run's start; a bound receipt or logged answer whose `receivedAt` or HTTP `Date` is not later than the saved publication time; fewer than 12 valid windows; a failed exact check; the run stopping with an error before it writes its record (the record is then written with this cause) |
 | **PASSED AND ROBUST** | mean above 0, confirmation p below the bar, and both robustness checks pass |
 | **PASSED AT DEFAULT COSTS ONLY** | mean above 0 and p below the bar, and at least one robustness check fails; which one is named |
 | **NOT PASSED** | the mean is not above 0 or p is not below the bar |
 
-**Refused before the run starts.** The run command first checks, without reading the held-out store, that the
-Stage A record is filled in; that the fence's hash equals the record's and its fields equal the nominee's; that
+**Refused before the run starts.** The run command first checks, without reading the held-out store's candles or
+receipts: that the contract's status is FROZEN and the Stage A record is filled in (approval, scope, S, freeze time,
+settings hash); that the fence's hash equals the record's and its fields equal the nominee's; that
 `research/HELDOUT_RESULTS.md` starts with the two saved lines (step 3 of Stage A) and the run-by time has not
-passed; that the tracked files equal S's outside the contract, the results file and `research/heldout/`, and that
-no untracked file exists; that no result is already on record; and that a held-out store exists in its directory.
+passed; that the contract and the results file are the committed ones (no uncommitted change), S is an ancestor of
+the checked-out commit, the tracked files equal S's outside the contract, the results file and `research/heldout/`,
+no tracked file is marked assume-unchanged or skip-worktree, and no untracked file exists (only the committed
+`.gitignore` files hide one); that no result is on record (a label in the results file, `research/heldout/`
+tracked or anywhere in the history, a label in any earlier version of the results file, or a `result.json`); and
+that a held-out store exists in its directory and is not the exploration store.
 If any check fails it stops with every reason and writes nothing: the held-out data has not been read, so no run has
 happened. A run-by time that has passed means NOT RUN (Stop conditions). Only after these checks does it write
 `research/heldout/started.json` and read the store.
@@ -335,9 +354,10 @@ What this means:
    held-out range with S's command, `node research/fetch-heldout.mjs` from the repository root; keep every attempt's
    receipts (Data, "Fetched once").
 2. Run S's run command once, `node research/heldout-run.mjs` from the repository root. It records the store's
-   manifest hash first, then writes `research/heldout/result.json` and `research/HELDOUT_RESULTS.md` with the label,
-   the buy-and-hold reading, every reported figure, the settings hash, the code and data hashes, and every
-   deviation.
+   manifest and attempt-log hashes first, then writes `research/heldout/result.json` and
+   `research/HELDOUT_RESULTS.md` with the label, the buy-and-hold reading, every reported figure (each derived run's
+   return, fills, fees, time in market and drawdown per window), each derived setting and its costs, S and the
+   checked-out commit, the settings hash, the store's hashes, every deviation and the evidence grade.
 3. A reviewer that did not write the run code recomputes the label and the buy-and-hold reading from the saved
    per-window returns, and checks that the settings hash in the result equals the Stage A record.
 4. Commit the result whatever it says, and add it to `docs/HOW_THIS_WAS_BUILT.md` with its evidence grade.
@@ -367,7 +387,8 @@ checks.
 2. **H13:** excluded. (Including it would have meant scoring a window on which R-family settings were already
    simulated during testing.)
 3. **Exposure:** the unknown exposure is accepted as stated. No repository file, commit or saved run documents a
-   prior look at any held-out date, so no window is dropped under the documented-prior-look rule.
+   prior look at any held-out date, so no window is dropped under the documented-prior-look rule. The accidental
+   fetch of 2026-12-10 (Excluded as already seen) happened after this decision and is J's to accept in Stage A.
 4. **Still open: approval.** J approves S by its commit hash, which also authorizes the run (Stage A step 2), and
    publication of S and F on `main`.
 
@@ -381,7 +402,7 @@ Freeze recorded at:   <UTC time; this block is committed later as F>
 Pinned settings hash: <sha256 of S's JSON fence bytes, rule above>
 Windows:              H0-H12, H14 (H13 excluded as already seen); none dropped under the exposure rule
 Bar:                  mean > 0 and confirmation p < 0.05; at least 12 valid windows
-Exposure:             accepted as stated by J on 2026-12-10
+Exposure:             accepted as stated by J on 2026-12-10; accidental fetch of 2026-12-10: <J accepts or not>
 Held-out store:       none in this environment at F (checked by: <reviewer>)
 Publication:          <pull request of S and F; its GitHub-recorded merge time is saved after the merge by the
                       Stage A reviewer in research/HELDOUT_RESULTS.md, not here>
