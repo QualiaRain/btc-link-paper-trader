@@ -25,7 +25,7 @@ what holding a share of the two coins would give?
 - **Scored range:** consecutive windows of 28 whole UTC days starting `2025-10-01T00:00Z`; window `k` covers
   `2025-10-01 + 28k days` through 23:59 of its 28th day. No random picking: every window in the range is used.
 - **Number of windows: N = 24** (the last ends 2027-08-03), so the test can only run after 2027-08-04.
-  See "Decision for J" below.
+  J chose 24 on 2026-12-10 ("go with 24"); see "How many windows" below.
 - Warmup (the history the rule reads before its first decision, as the exploration's warmup rule sets it) may come
   from 2025-09-30, the deliberate gap day. It is read, never scored.
 - **Already seen inside the range:** the bundled 30-hour sample (`data/sample.json`, 2026-10-10 10:26 to
@@ -79,15 +79,14 @@ reported" and Reading 9), per-window returns, the worst window, fills and fees.
 5. Any departure from this file after the freeze makes the run **INVALID**; it is reported as such, never quietly
    repeated. No other setting is tried on these windows.
 
-## Decision for J
+## How many windows (decided: 24)
 
-**How many windows?** More windows means a fairer test but a longer wait. If the setting's true edge is as large as
+More windows means a fairer test but a longer wait. If the setting's true edge is as large as
 in the exploration (which is unlikely: the best of a search usually looks better than it is), the chance of a pass is
 about 68% with 15 windows and 86% with 24. If the true edge is half that, about 28% and 40%.
 
 | Windows | Data ends | Test can run | Chance of passing if the edge is real (full / half size) |
 |---|---|---|---|
 | 15 | 2026-11-24 | now | 68% / 28% |
-| **24 (this draft)** | 2027-08-03 | after 2027-08-04 | 86% / 40% |
+| **24 (chosen)** | 2027-08-03 | after 2027-08-04 | 86% / 40% |
 
-With 15 windows rule 1's "at least 20 valid windows" would become "at least 13".
