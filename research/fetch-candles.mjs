@@ -3,7 +3,8 @@
 // Public read-only market data: no orders, credentials, keys or wallets. node: built-ins only.
 //
 // HARD GUARD. A candle bucket may be requested or stored only if
-//   EXPLORATION_FROM (2020-01-01T00:00:00Z) <= bucketStart < RESERVED_FROM (2025-09-30T00:00:00Z).
+//   EXPLORATION_FROM (2020-01-01T00:00:00Z) <= bucketStart < RESERVED_FROM (2025-09-30T00:00:00Z), the default range;
+//   research/heldout-r.mjs passes HELDOUT_R (research/dataset.mjs) instead, which no command-line flag can name.
 // The bounds are constants of research/dataset.mjs. No option, flag or environment variable moves them. They are
 // checked (1) on `from`/`to` before any request, (2) where every request URL is built, (3) on every row received
 // and (4) on every row written. A received row outside the bounds fails the month; none of that month is stored.
@@ -42,7 +43,7 @@ import {mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:f
 import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {ASSETS, DEFAULT_DIR, EXPLORATION_FROM, FORMAT, MINUTE, RESERVED_FROM, ROW_BYTES, SOURCE, assertBucketAllowed,
+import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
   manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
 
 export {SOURCE};                            // defined in dataset.mjs, where storeCompleteness compares it
@@ -81,9 +82,9 @@ function resolveBase(baseUrl) {
 
 // The only place a request URL is made, so the only way to ask for a bucket: both ends pass the hard guard first.
 // Same text as replay.js builds.
-function candleUrl(origin, asset, start, end) {
-  assertBucketAllowed(start, `${asset} request start`);
-  assertBucketAllowed(end, `${asset} request end`);
+function candleUrl(origin, asset, start, end, range) {
+  assertBucketAllowed(start, `${asset} request start`, range);
+  assertBucketAllowed(end, `${asset} request end`, range);
   if (end < start || end - start > CHUNK) throw new Error(`${asset}: a request spans at most 300 buckets`);
   return `${origin}/products/${asset}-USD/candles?` + new URLSearchParams({granularity: '60', start: iso(start), end: iso(end)});
 }
@@ -130,13 +131,19 @@ const duration = ms => {
 // asset. Complete months whose stored range covers the wanted one and whose two files still match the manifest are
 // skipped without a request; everything else is fetched again and replaced. Resolves to a summary; rejects on the
 // first failure, leaving every month completed so far in place.
-export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', assets = ASSETS, dir = DEFAULT_DIR,
+// `range` (code only; the command line below has no way to name it): EXPLORATION by default, or HELDOUT_R for
+// research/heldout-r.mjs, which gives its own directory. Only those two constants of research/dataset.mjs are
+// accepted, and every request, received row and stored row is checked against the one given.
+export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION,
   baseUrl = COINBASE_URL, pauseMs = 250, maxAttempts = 6, backoffMs = 500, timeoutMs = 15000,
   fetchImpl = globalThis.fetch, log = console.error} = {}) {
   // ---- the hard guard and every other refusal, before any request exists
+  checkRange(range);
+  if (from === undefined) from = iso(range.from).slice(0, 10);
+  if (to === undefined) to = iso(range.to).slice(0, 10);
   const fromMs = day(from, 'from'), toMs = day(to, 'to');
-  if (fromMs < EXPLORATION_FROM) throw new Error(`from ${from} is before the exploration range, which starts at ${iso(EXPLORATION_FROM)}; refused, there is no override`);
-  if (toMs > RESERVED_FROM) throw new Error(`to ${to} reaches the reserved range: no bucket starting at or after ${iso(RESERVED_FROM)} is requested; refused, there is no override`);
+  if (fromMs < range.from) throw new Error(`from ${from} is before the ${range.name} range, which starts at ${iso(range.from)}; refused, there is no override`);
+  if (toMs > range.to) throw new Error(`to ${to} reaches the reserved range beyond the ${range.name} range: no bucket starting at or after ${iso(range.to)} is requested; refused, there is no override`);
   if (fromMs >= toMs) throw new Error('from must be earlier than to');
   const base = resolveBase(baseUrl);
   if (!Array.isArray(assets) || !assets.length || new Set(assets).size !== assets.length || !assets.every(a => ASSETS.includes(a)))
@@ -154,7 +161,7 @@ export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', asse
   if (typeof fetchImpl !== 'function' || typeof log !== 'function') throw new Error('fetchImpl and log must be functions');
 
   // ---- plan: which months, which chunks, which are already complete
-  const manifest = readManifest(dir) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(), assets: {}};
+  const manifest = readManifest(dir, range) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(range), assets: {}};
   if (manifest.source !== base.source) throw new Error(`${manifestPath(dir)} was fetched from "${manifest.source}"; refusing to mix it with "${base.source}"`);
   const months = planMonths(fromMs, toMs), todo = {}, note = {};
   for (const asset of assets) {
@@ -170,10 +177,10 @@ export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', asse
         note[`${asset} ${plan.month}`] = ' (refetched: the manifest entry bound no receipts)';
         return true;
       }
-      try { readMonth(dir, asset, plan.month, entry); return false; }
+      try { readMonth(dir, asset, plan.month, entry, range); return false; }
       catch { note[`${asset} ${plan.month}`] = ' (refetched: the stored files did not match the manifest)'; return true; }
     });
-    for (const plan of todo[asset]) for (const [start, end] of plan.chunks) candleUrl(base.origin, asset, start, end);
+    for (const plan of todo[asset]) for (const [start, end] of plan.chunks) candleUrl(base.origin, asset, start, end, range);
   }
   const total = assets.reduce((sum, asset) => sum + todo[asset].reduce((n, plan) => n + plan.chunks.length, 0), 0);
   const began = performance.now(), stop = {error: null}, requests = Object.fromEntries(assets.map(a => [a, 0]));
@@ -222,7 +229,7 @@ export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', asse
   function store(asset, plan, seen, receipts, duplicates, emptyResponses) {
     const times = [...seen.keys()].sort((a, b) => a - b), bytes = Buffer.alloc(times.length * ROW_BYTES);
     times.forEach((time, i) => {
-      const bucket = assertBucketAllowed(time - MINUTE, `${asset} ${plan.month} row to store`);
+      const bucket = assertBucketAllowed(time - MINUTE, `${asset} ${plan.month} row to store`, range);
       if (bucket < plan.from || bucket >= plan.to) throw new Error(`${asset} ${plan.month}: a row outside the wanted range reached storage`);
       const [, low, high, open, close, volume] = seen.get(time);
       [time, low, high, open, close, volume].forEach((value, j) => bytes.writeDoubleLE(value, i * ROW_BYTES + j * 8));
@@ -252,7 +259,7 @@ export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', asse
       for (const [start, end] of plan.chunks) {
         if (stop.error) throw STOPPED;
         if (requests[asset]++ && pauseMs > 0) await sleep(pauseMs);
-        const url = candleUrl(base.origin, asset, start, end), response = await request(url, label), rows = response.rows;
+        const url = candleUrl(base.origin, asset, start, end, range), response = await request(url, label), rows = response.rows;
         // From here to the duplicate check: replay.js, with the guard and the per-request filter added. Messages
         // name the month and the request, never a price.
         if (!Array.isArray(rows)) throw new Error(`${asset}: invalid candle response (${plan.month}): ${url}`);
@@ -264,7 +271,7 @@ export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', asse
               Math.min(low, high, open, close) <= 0 || volume < 0 || low > Math.min(open, close) || high < Math.max(open, close))
             throw new Error(`${asset}: invalid candle values (${plan.month}): ${url}`);
           // HARD GUARD on every row received.
-          assertBucketAllowed(bucket * 1000, `${label} response row from ${url}`);
+          assertBucketAllowed(bucket * 1000, `${label} response row from ${url}`, range);
           if (bucket * 1000 < start || bucket * 1000 > end) continue;
           const time = bucket * 1000 + MINUTE;
           if (seen.has(time)) {
@@ -292,7 +299,7 @@ export async function fetchCandles({from = '2020-01-01', to = '2025-09-30', asse
   if (stop.error) throw stop.error;
   // Per asset over the months of [from, to), fetched now or kept from an earlier run: rows, the months that had
   // empty answers with how many, and the months whose last wanted bucket did not come back.
-  return {format: FORMAT, dir, source: base.source, from, to, bounds: manifestBounds(), requests: done,
+  return {format: FORMAT, dir, source: base.source, from, to, bounds: manifestBounds(range), requests: done,
     elapsedMs: Math.round(performance.now() - began),
     assets: Object.fromEntries(assets.map(asset => {
       const entries = months.map(plan => manifest.assets[asset].months[plan.month]);

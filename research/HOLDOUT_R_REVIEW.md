@@ -2,7 +2,9 @@
 
 **For:** someone with trading or statistics experience. **From:** J (the owner), via Claude Code, 2026-12-10.
 **Ask:** read the proposed test rules (`research/HOLDOUT_R.md`, draft PR #15) and say whether they are sound, before
-they are frozen. Nothing has been fetched for the test period, and nothing will be until the rules are frozen.
+they are frozen. The test will not fetch its data until the rules are frozen. One accidental fetch of part of
+the test period happened on 2026-12-10 in a separate line of work; by the agent's own report nothing was opened, and J accepted it. The
+rules record it under "Data".
 
 ## What this project is
 

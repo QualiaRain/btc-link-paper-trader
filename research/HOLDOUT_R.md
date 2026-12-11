@@ -24,15 +24,22 @@ what holding a share of the two coins would give?
   as J chose for the exploration on 2026-12-10.
 - **Scored range:** consecutive windows of 28 whole UTC days starting `2025-10-01T00:00Z`; window `k` covers
   `2025-10-01 + 28k days` through 23:59 of its 28th day. No random picking: every window in the range is used.
-- **Number of windows: N = 24** (the last ends 2027-08-03), so the test can only run after 2027-08-04.
+- **Number of windows: N = 24** (the last ends 2027-08-03), so the test can only run from 2027-08-04 01:00 UTC.
   J chose 24 on 2026-12-10 ("go with 24"); see "How many windows" below.
 - Warmup (the history the rule reads before its first decision, as the exploration's warmup rule sets it) may come
   from 2025-09-30, the deliberate gap day. It is read, never scored.
 - **Already seen inside the range:** the bundled 30-hour sample (`data/sample.json`, 2026-10-10 10:26 to
   2026-10-11 16:25 UTC) lies in window 13. It played no part in choosing this setting, which was chosen on
-  2020 to 2023 data alone, so window 13 stays in; this is stated in the result. No other candle from 2025-09-30 or
-  later had been fetched by this project when this draft was written, as far as its records show; the app's live
-  mode does not save what it showed, so this cannot be proved.
+  2020 to 2023 data alone, so window 13 stays in; this is stated in the result. The app's live mode does not save
+  what it showed, so other exposure cannot be ruled out.
+- **An accidental fetch, 2026-12-10, accepted by J.** In a separate line of work on branch
+  `claude/inspiring-knuth-15bl7t` (a 14-window contract for the same setting, which J decided on 2026-12-11 will not
+  run), a reviewer agent's mutation test reached the exchange and fetched real BTC and LINK candles for months
+  2025-09 through at least 2026-06 into a temporary folder. By that agent's own report it listed only file names and
+  sizes, opened no candle or receipt, ran no simulation and deleted the folder; that account is recorded in
+  `research/HELDOUT_CONTRACT.md` on that branch ("A recorded accidental fetch, 2026-12-10") and is self-reported.
+  This test's setting was fixed by the exploration before it, and nothing in this file was changed because of it.
+  On 2026-12-11 J accepted this exposure and kept the 2025-10-01 start.
 
 ## Simulation (unchanged from the exploration)
 
@@ -70,12 +77,19 @@ reported" and Reading 9), per-window returns, the worst window, fills and fees.
 ## Procedure
 
 1. J approves this text (or changes it). Any change is made before the freeze, never after.
-2. Code, tested on synthetic data only: a held-out fetch mode bounded to `[2025-09-30, 2025-10-01 + 28N days)`,
-   and a runner that applies exactly the rules above and writes `research/HOLDOUT_R_RESULTS.md` and
-   `research/results/holdout-r.json`.
-3. **Freeze:** this file (status FROZEN, with J's approval quoted) and the code merged to `main`, before any
-   held-out candle is fetched.
-4. After the last window has closed: fetch, check the store, run once, commit the result whatever it says.
+2. Code, tested on synthetic data only: `research/heldout-r.mjs` (tests: `research/heldout-r.test.mjs`). It reads
+   and writes held-out candles only through the `HELDOUT_R` range of `research/dataset.mjs`, bucket starts
+   `[2025-09-30, 2027-08-04)`, into its own folder `.research-heldout-r/`; the exploration's bounds are unchanged.
+   It reuses the exploration's own simulation, statistics and engine check with these 24 windows and one nominee
+   (k = 1), so "PASSED" is exactly what that code calls "confirmed and cost-robust".
+3. **Freeze:** this file (status line changed to "Status: FROZEN", with J's approval quoted) and the code merged to
+   `main`, before any held-out candle is fetched.
+4. From 2027-08-04 01:00 UTC (an hour after the last window's last candle): `node research/heldout-r.mjs fetch`,
+   then `node research/heldout-r.mjs run`, once. Both refuse earlier, refuse unless this file says FROZEN, and refuse
+   while any file the test depends on is uncommitted or modified. `run` checks the store is complete and from the
+   exchange, refuses if it has started before, and writes `research/results/holdout-r.json` and
+   `research/HOLDOUT_R_RESULTS.md` whatever the result (INVALID, with its cause, if it fails part way).
+   Commit them whatever they say.
 5. Any departure from this file after the freeze makes the run **INVALID**; it is reported as such, never quietly
    repeated. No other setting is tried on these windows.
 
