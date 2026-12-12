@@ -198,8 +198,8 @@ simulator. Outside this item, this file quotes no figure from PR #17. If PR #17 
   diagnostics module list must include it. Since its commit 3392771, PR #17 works that list out from the import
   graph. On a scratch merge of that commit with PR #18's commit 4dae942, PR #17's module test and the test
   "MODULES is the import graph of research/heldout-r.mjs" in `research/heldout-gate.test.mjs` both pass, and so
-  does `npm run test:research` (276 tests: 275 pass, 1 skipped) (Measured on 2026-12-12; the merge is not
-  committed anywhere).
+  does `npm run test:research` (276 tests: 275 pass, 1 skipped) (Measured on 2026-12-12; the merge is on no
+  branch).
 
 ## Not reproduced here
 
