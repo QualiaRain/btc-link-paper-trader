@@ -115,7 +115,7 @@ lookback at an entry of the episode). A floor below which the record prints "too
 | 25 of 33 episodes positive | Measured, `stress-values.json` |
 | Falls of 6% or more: 11 episodes, 74% of the net | Measured, `stress-values.json` |
 | Top 10 trades: 90% of the net | Measured, `stress-values.json` |
-| Without the two best windows (64, 59): mean +0.499%, p 0.0160 (0.0149 if they keep their places as invalid windows do) | Measured, `amendment-values.json` |
+| Without the two best windows (64, 59): mean +0.499%, p 0.0149 with the two kept as gaps, as Reading 7 treats an invalid window (0.0160 with the other windows joined up) | Measured, `amendment-values.json` |
 
 ## A5. Window 13
 
@@ -205,9 +205,9 @@ Against waiting:
 
 - The fill margin is thin: the same trades break even near 36 bps per fill, and lose 1.279% per window at 90 bps;
   with a range-linked half-spread they lose 0.914% (Measured, `stress-values.json`).
-- It is fragile: with the grid moved by 2 minutes the mean is +0.037%, p 0.452, and without its two best windows
-  p is 0.0160 (Measured, `amendment-values.json`). The top 10 of 58 round trips make 90% of the net (Measured,
-  `stress-values.json`).
+- It is fragile: with the grid moved by 2 minutes the mean is +0.037%, p 0.452 (Measured, `amendment-values.json`).
+  Without its two best windows p is 0.0149 (0.0160 with the other windows joined up) (Measured,
+  `amendment-values.json`). The top 10 of 58 round trips make 90% of the net (Measured, `stress-values.json`).
 - If the true gain is half the exploration's, 24 windows pass 32.9% (normal model) or 31.9% (resampled) of the time,
   each within about ±1 point (95% Monte Carlo interval from 10000 trials) (Measured, `research/HOLDOUT_R_POWER.md`). A FAILED would then not tell "no gain" from "a gain too small to see"
   (Inferred).

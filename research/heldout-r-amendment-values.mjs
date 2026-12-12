@@ -59,10 +59,11 @@ export function amendmentValues(market, protocol = PROTOCOL) {
     costs: COSTS.default,
     phases: PHASES.map(m => ({phase: m, ...summary(rows.map(row => row.phases[m]))})),
     phaseAverage: summary(rows.map(row => row.phaseAverage)),
-    // The two best windows removed and the rest joined up (as the review that first reported it computed it), and,
-    // beside it, the p-value when the two keep their places as invalid windows do (Reading 7).
-    withoutBestTwo: {dropped: best, ...summary(rows.filter(row => !best.includes(row.index)).map(row => row.r)),
-      pKeepingPlaces: summary(rows.map(row => (best.includes(row.index) ? NaN : row.r))).p},
+    // The two best windows left out. The headline keeps them as gaps, in their places, as Reading 7 treats an invalid
+    // window (research/PROTOCOL.md); pJoinedUp is the p-value with the other windows joined up, as the review that
+    // first reported it computed it. Only the adjacent pairs of the autocorrelation differ: n and mean are the same.
+    withoutBestTwo: {dropped: best, ...summary(rows.map(row => (best.includes(row.index) ? NaN : row.r))),
+      pJoinedUp: summary(rows.filter(row => !best.includes(row.index)).map(row => row.r)).p},
     unreversed: {setting: UNREVERSED_ID, ...summary(rows.map(row => row.unreversed))},
     fills: rows.reduce((sum, row) => sum + row.fills, 0), windowsWithoutFills: rows.filter(row => row.valid && row.fills === 0).map(row => row.index),
     perWindow: rows};

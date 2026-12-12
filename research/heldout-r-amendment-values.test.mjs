@@ -42,6 +42,12 @@ test('the two best windows are dropped by r; the reproduction check compares pha
   assert.deepEqual(values.withoutBestTwo.dropped, sorted.slice(0, 2).map(row => row.index));
   assert.equal(values.withoutBestTwo.n, 2);
   assert.equal(values.withoutBestTwo.mean, mean(sorted.slice(2).map(row => row.r)));
+  // The headline p keeps the two as gaps in their places (Reading 7); pJoinedUp joins the other windows up.
+  const kept = values.perWindow.map(row => (values.withoutBestTwo.dropped.includes(row.index) ? NaN : row.r));
+  const gaps = confirmationP(Float64Array.from(kept)), joined = confirmationP(Float64Array.from(kept.filter(x => x === x)));
+  assert.deepEqual([values.withoutBestTwo.n, values.withoutBestTwo.mean, values.withoutBestTwo.p], [gaps.n, gaps.mean, gaps.p]);
+  assert.equal(values.withoutBestTwo.pJoinedUp, joined.p);
+  assert.deepEqual([joined.n, joined.mean], [gaps.n, gaps.mean]);
   const record = {nominees: [{id: SETTING_ID, confirmation: {perWindow: values.perWindow.map(row => ({index: row.index, r: row.r}))}}]};
   assert.deepEqual(reproduction(values, record), {windowsCompared: 4, maxAbsoluteDifference: 0});
   record.nominees[0].confirmation.perWindow[1].r += 0.5;
@@ -62,6 +68,12 @@ test('the Measured values in the proposal are the committed output of this scrip
   assert.ok(text.includes(`not reversed loses:\n  ${signed(values.unreversed.mean)}, p ${values.unreversed.p.toFixed(3)}`));
   const w = values.withoutBestTwo;
   assert.deepEqual(w.dropped, [64, 59]);
-  assert.ok(text.includes(`(${w.dropped.join(', ')}): mean ${signed(w.mean)}, p ${w.p.toFixed(4)} (${w.pKeepingPlaces.toFixed(4)} if`));
+  // Gaps kept is the headline, as in PR #17's diagnostics; windows joined up is in brackets.
+  assert.deepEqual([w.p.toFixed(4), w.pJoinedUp.toFixed(4)], ['0.0149', '0.0160']);
+  const joinedUp = `(${w.pJoinedUp.toFixed(4)} with the other windows joined up)`;
+  assert.ok(text.includes(`(${w.dropped.join(', ')}): mean ${signed(w.mean)}, p ${w.p.toFixed(4)} with the two kept as gaps, ` +
+    `as Reading 7 treats an invalid window ${joinedUp}`));
+  assert.ok(text.includes(`Without its two best windows p is ${w.p.toFixed(4)} ${joinedUp}`));
+  assert.ok(!text.includes(`p ${w.pJoinedUp.toFixed(4)} (`), 'the joined-up p is never the headline');
   assert.ok(text.includes(`${values.fills} fills (58 round trips); ${values.windowsWithoutFills.length} windows with no fill`));
 });
