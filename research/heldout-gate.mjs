@@ -7,12 +7,14 @@
 // openHeldout({purpose, root, now}) refuses, listing every reason, unless all of these hold:
 //   1. the clock is at or after RUN_AFTER;
 //   2. research/HOLDOUT_R.md says "Status: FROZEN" in its status line;
-//   3. every file of MODULES is tracked, unchanged against HEAD by `git diff`, not marked assume-unchanged or
-//      skip-worktree, and its bytes on disk have the SHA-256 of its blob at HEAD (a change git hides shows here);
-//   4. after `git fetch origin main`: HEAD is origin/main or an ancestor of it, and research/HOLDOUT_R.md at HEAD is
+//   3. every file of MODULES (research/PROTOCOL.md among them) is tracked, unchanged against HEAD by `git diff`, not
+//      marked assume-unchanged or skip-worktree, and its bytes on disk have the SHA-256 of its blob at HEAD (a
+//      change git hides shows here);
+//   4. engine.js is the engine at commit 6f6b693 (REFERENCE_ENGINE, the protocol's reference);
+//   5. after `git fetch origin main`: HEAD is origin/main or an ancestor of it, and research/HOLDOUT_R.md at HEAD is
 //      the same blob as on origin/main. "Status: FROZEN" is a line anyone can write; this ties it to main.
-// Checks 1 and 2 need no git and check 3 only the local repository; check 4 reaches the remote and runs only when
-// 1 to 3 hold, so a refusal today never touches the network.
+// Checks 1 and 2 need no git and checks 3 and 4 only the local repository; check 5 reaches the remote and runs only
+// when 1 to 4 hold, so a refusal today never touches the network.
 //
 // What this is not: a security boundary. `root` and `now` can be given from code, so that tests can run against a
 // temporary repository and a chosen clock. An access issued that way is marked `test`: the fetcher then refuses any
@@ -32,12 +34,18 @@ export const RUN_AFTER = Date.parse('2027-08-04T01:00:00Z');
 // What a run writes.
 export const OUT = Object.freeze({record: 'research/results/holdout-r.json', report: 'research/HOLDOUT_R_RESULTS.md',
   started: 'research/results/holdout-r.started.json'});
-// Every file whose content decides the result, this gate included. All must be committed and unmodified before a
-// fetch or a run; a run records the SHA-256 of each.
+// Every file whose content decides the result, this gate included, and research/PROTOCOL.md, which HOLDOUT_R.md
+// builds on. All must be committed and unmodified before a fetch or a run; a run records the SHA-256 of each.
 export const MODULES = Object.freeze(['research/heldout-r.mjs', 'research/heldout-gate.mjs', 'research/dataset.mjs',
   'research/fetch-candles.mjs', 'research/study.mjs', 'research/study-worker.mjs', 'research/report.mjs',
   'research/stats.mjs', 'research/fastsim.mjs', 'research/engine-run.mjs', 'research/windows.mjs',
-  'research/settings.mjs', 'research/holdthrough-oracle.mjs', 'engine.js', 'report-card.js', RULES_FILE]);
+  'research/settings.mjs', 'research/holdthrough-oracle.mjs', 'engine.js', 'report-card.js', 'research/PROTOCOL.md',
+  RULES_FILE]);
+// "The reference is the unmodified engine at commit 6f6b693": the SHA-256 of `git show 6f6b693:engine.js`. The same
+// value as research/study.mjs REFERENCE_ENGINE (research/heldout-r.test.mjs checks that they are equal; study.mjs
+// imports research/dataset.mjs, which imports this file, so the value is written out here).
+export const REFERENCE_ENGINE = Object.freeze({commit: '6f6b693',
+  sha256: 'aaed70f6e241435c50108927fa625be6f7dc439cfb0bf4006bdabdabf050ea05'});
 export const MAIN = Object.freeze({remote: 'origin', branch: 'main', ref: 'refs/remotes/origin/main'});
 export const PURPOSES = Object.freeze(['fetch', 'run']);
 
@@ -64,11 +72,14 @@ export function gates({now, rulesText, uncommitted}) {
   return problems;
 }
 
-// Files git would not show as changed.
-export function localGates({flagged = [], differsFromHead = []}) {
+// Files git would not show as changed, and the engine against its reference.
+export function localGates({flagged = [], differsFromHead = [], engineSha256}) {
   const problems = [];
   if (flagged.length) problems.push(`marked assume-unchanged or skip-worktree, so git does not compare them: ${flagged.join(', ')}`);
   if (differsFromHead.length) problems.push(`the bytes on disk are not the blob at HEAD: ${differsFromHead.join(', ')}`);
+  if (engineSha256 !== REFERENCE_ENGINE.sha256)
+    problems.push(`engine.js is not the engine at commit ${REFERENCE_ENGINE.commit}, the protocol's reference ` +
+      `(SHA-256 ${engineSha256 ?? 'unreadable'}, expected ${REFERENCE_ENGINE.sha256})`);
   return problems;
 }
 
@@ -121,11 +132,13 @@ function headBlobHashes(root, files) {
   return hashes;
 }
 
-// What checks 2 and 3 need, from the working tree and the local repository only.
+// What checks 2 to 4 need, from the working tree and the local repository only.
 export function localFacts(root = REPOSITORY) {
   const at = file => join(root, file);
   const facts = {rulesText: existsSync(at(RULES_FILE)) ? readFileSync(at(RULES_FILE), 'utf8') : '',
-    uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], head: null, gitError: null};
+    uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], engineSha256: null, head: null,
+    gitError: null};
+  try { facts.engineSha256 = sha256Hex(readFileSync(at('engine.js'))); } catch { /* reported as unreadable */ }
   try {
     const git = gitIn(root);
     facts.head = git('rev-parse', '--verify', 'HEAD^{commit}').trim();
@@ -142,7 +155,7 @@ export function localFacts(root = REPOSITORY) {
   return facts;
 }
 
-// Check 4's facts: fetch origin's main into refs/remotes/origin/main, then compare HEAD and the rules with it.
+// Check 5's facts: fetch origin's main into refs/remotes/origin/main, then compare HEAD and the rules with it.
 export function mainFacts(root = REPOSITORY) {
   const git = gitIn(root);
   try { git('fetch', '--quiet', '--no-tags', MAIN.remote, `+refs/heads/${MAIN.branch}:${MAIN.ref}`); }

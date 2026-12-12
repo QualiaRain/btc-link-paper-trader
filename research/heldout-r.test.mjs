@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import net from 'node:net';
@@ -15,7 +16,8 @@ import {fileURLToPath} from 'node:url';
 import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, publicManifest, rangeMonths, readManifest,
   readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
-import {localGates, mainGates, openHeldout} from './heldout-gate.mjs';
+import {REFERENCE_ENGINE, localGates, mainGates, openHeldout} from './heldout-gate.mjs';
+import {REFERENCE_ENGINE as STUDY_REFERENCE_ENGINE} from './study.mjs';
 import {protocolWindows, MINUTE, DAY} from './windows.mjs';
 import {syntheticMarket} from './synthetic.mjs';
 import {BAR, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf,
@@ -335,7 +337,36 @@ test('a change git does not show is refused: assume-unchanged, skip-worktree, an
     assert.throws(() => openHeldout({purpose: 'run', root, now}), error => hidden.test(error.message) && differs.test(error.message));
     assert.throws(() => openHeldout({purpose: 'fetch', root, now}), differs);
   }
-  assert.deepEqual(localGates({flagged: [], differsFromHead: []}), []);
+  assert.deepEqual(localGates({flagged: [], differsFromHead: [], engineSha256: REFERENCE_ENGINE.sha256}), []);
+});
+
+test('engine.js is pinned to the engine at commit 6f6b693, and research/PROTOCOL.md is gated and hashed', async t => {
+  const now = RUN_AFTER + DAY;
+  assert.deepEqual(REFERENCE_ENGINE, STUDY_REFERENCE_ENGINE);
+  assert.ok(MODULES.includes('research/PROTOCOL.md') && MODULES.includes('research/heldout-gate.mjs'));
+  {
+    // Another engine, committed and on main: every git check holds, the pin refuses.
+    const {root, git} = fixtureRepo(t);
+    writeFileSync(join(root, 'engine.js'), readFileSync(join(root, 'engine.js'), 'utf8') + '\n// another engine\n');
+    git('commit', '--quiet', '-am', 'another engine');
+    git('push', '--quiet', 'origin', 'main');
+    // The pin is the only reason.
+    const only = new RegExp(`^run refused: engine\\.js is not the engine at commit 6f6b693, the protocol's reference \\(SHA-256 [0-9a-f]{64}, expected ${REFERENCE_ENGINE.sha256}\\)$`);
+    assert.throws(() => openHeldout({purpose: 'run', root, now}), error => only.test(error.message));
+  }
+  {
+    // The protocol edited and not committed: refused like any module.
+    const {root} = fixtureRepo(t);
+    writeFileSync(join(root, 'research/PROTOCOL.md'), readFileSync(join(root, 'research/PROTOCOL.md'), 'utf8') + '\nAn edit.\n');
+    assert.throws(() => openHeldout({purpose: 'fetch', root, now}), /not committed or modified: research\/PROTOCOL\.md/);
+  }
+  {
+    // A run records the protocol's SHA-256 with the modules'.
+    const {root} = fixtureRepo(t);
+    const record = await runCommand({root, now, workers: 0, log: quiet});
+    const protocol = record.code.modules.find(m => m.file === 'research/PROTOCOL.md');
+    assert.equal(protocol.sha256, createHash('sha256').update(readFileSync(join(ROOT, 'research/PROTOCOL.md'))).digest('hex'));
+  }
 });
 
 test('one gate for both: the commands refuse with exactly what openHeldout refuses with', async t => {
