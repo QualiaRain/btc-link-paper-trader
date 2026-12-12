@@ -12,7 +12,8 @@
 //      change git hides shows here);
 //   4. engine.js is the engine at commit 6f6b693 (REFERENCE_ENGINE, the protocol's reference);
 //   5. no run has started: no output file of OUT exists in the working tree, and no commit reachable from HEAD or
-//      from origin/main touches one (one look only, for a fetch as for a run, in any clone);
+//      from origin/main touches one (one look only, for a fetch as for a run, in any full clone). A shallow clone
+//      is refused: its history stops early, so it cannot show a run that was committed and then deleted;
 //   6. after `git fetch origin main`: HEAD is origin/main or an ancestor of it, and research/HOLDOUT_R.md at HEAD is
 //      the same blob as on origin/main. "Status: FROZEN" is a line anyone can write; this ties it to main.
 // Checks 1 and 2 need no git and checks 3 to 5 only the local repository (5 for HEAD's history); check 6, and check 5
@@ -92,9 +93,13 @@ export function localGates({flagged = [], differsFromHead = [], engineSha256}) {
   return problems;
 }
 
-// One look only: an output file in the working tree, or a commit that touches one.
-export function runOnceGates({startedFiles = [], startedCommits = []}) {
+// One look only: an output file in the working tree, or a commit that touches one. A shallow repository cannot
+// answer the second question, so it is refused.
+export function runOnceGates({startedFiles = [], startedCommits = [], shallow = false}) {
   const problems = [];
+  if (shallow)
+    problems.push('the repository is a shallow clone, so its history cannot show whether a run has started: ' +
+      'fetch the whole history first (git fetch --unshallow)');
   if (startedFiles.length) problems.push(`a run has started: ${startedFiles.join(', ')} exists; the test is never run again`);
   if (startedCommits.length)
     problems.push(`a run has started: commits reachable from HEAD or ${MAIN.remote}/${MAIN.branch} touch ` +
@@ -156,12 +161,15 @@ export function localFacts(root = REPOSITORY) {
   const at = file => join(root, file);
   const facts = {rulesText: existsSync(at(RULES_FILE)) ? readFileSync(at(RULES_FILE), 'utf8') : '',
     uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], engineSha256: null,
-    startedFiles: Object.values(OUT).filter(file => existsSync(at(file))), startedCommits: [], head: null,
+    startedFiles: Object.values(OUT).filter(file => existsSync(at(file))), startedCommits: [], shallow: false, head: null,
     freezeTime: NaN, gitError: null};
   try { facts.engineSha256 = sha256Hex(readFileSync(at('engine.js'))); } catch { /* reported as unreadable */ }
   try {
     const git = gitIn(root);
     facts.head = git('rev-parse', '--verify', 'HEAD^{commit}').trim();
+    const shallow = git('rev-parse', '--is-shallow-repository').trim();
+    if (shallow !== 'true' && shallow !== 'false') throw new Error(`git rev-parse --is-shallow-repository said ${JSON.stringify(shallow)}`);
+    facts.shallow = shallow === 'true';
     // `git ls-files -v`: a lower-case tag is assume-unchanged, S is skip-worktree.
     facts.flagged = git('ls-files', '-v', '-z', '--', ...MODULES).split('\0').filter(Boolean)
       .filter(entry => /^([a-z]|S) /.test(entry)).map(entry => entry.slice(2));

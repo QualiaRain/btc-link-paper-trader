@@ -185,7 +185,21 @@ test('gates: too early, not frozen and uncommitted files each refuse', () => {
   assert.ok(MODULES.includes(RULES_FILE) && MODULES.includes('engine.js') && MODULES.includes('research/heldout-r.mjs'));
 });
 
-test('the commands refuse today, before any request or any file', async t => {
+// The original test (as at 59d3966), unchanged: the commands of this checkout, with the default root and the real
+// clock. They refuse on the local gates (too early, not frozen) before any git fetch or request; the offline guard
+// above would refuse a request anyway. The fixture version below adds a stub that counts requests.
+test('the commands refuse today, before any request or any file', async () => {
+  const before = Object.values(OUT).map(path => existsSync(join(ROOT, path)));
+  await assert.rejects(fetchCommand({now: Date.now(), log: quiet}), /fetch refused: too early.*not frozen/);
+  await assert.rejects(runCommand({now: Date.now(), log: quiet}), /run refused: too early.*not frozen/);
+  // Even with the clock past the end, the draft rules refuse.
+  await assert.rejects(runCommand({now: RUN_AFTER + DAY, log: quiet}), /run refused: .*not frozen/);
+  assert.deepEqual(Object.values(OUT).map(path => existsSync(join(ROOT, path))), before);
+});
+
+// Added beside the original above: the same refusals in a fixture repository, with a stub exchange that counts
+// requests, and the fetch also refused past the end.
+test('the commands refuse today in a fixture repository with the draft rules, before any request or any file', async t => {
   // A repository holding the rules as they stand (draft), today's clock, and a stub exchange that counts requests.
   const {root} = fixtureRepo(t, {frozen: false}), stub = await stubExchange(t);
   const before = Object.values(OUT).map(path => existsSync(join(root, path)));
@@ -216,6 +230,10 @@ test('a run that starts writes its marker and its record in its own repository, 
   await assert.rejects(runCommand({root, now: RUN_AFTER + 2 * DAY, workers: 0, log: quiet}), /run refused: .*exists/);
 });
 
+// Amended in place (the original, at 59d3966, called fetchCandles and the store readers for HELDOUT_R with no access,
+// through an in-process fetchImpl stub). The library now refuses HELDOUT_R without the access openHeldout issues, so
+// every original assertion is kept here with an access from a frozen fixture and a stub exchange on a loopback
+// port. The test after it checks that the original form, no access, is now refused before any request.
 test('fetching the held-out range: its own bounds, its own store, refused as the exploration store', async t => {
   const {root} = fixtureRepo(t), access = openHeldout({purpose: 'fetch', root, now: RUN_AFTER + DAY});
   const dir = tmp(t), stub = await stubExchange(t);
@@ -239,6 +257,19 @@ test('fetching the held-out range: its own bounds, its own store, refused as the
   assert.equal(series.time[0], HELDOUT_R.from + MINUTE);
   // One day is not the whole range.
   assert.equal(storeCompleteness(dir, HELDOUT_R, access).complete, false);
+});
+
+test('the original form of the held-out fetch, with no access and an in-process stub, is now refused before any request', async t => {
+  const dir = tmp(t), requests = [];
+  const fetchImpl = async url => { requests.push(url); return new Response('[]', {status: 200}); };
+  const run = options => fetchCandles({dir, range: HELDOUT_R, baseUrl: 'http://127.0.0.1:9/', pauseMs: 0, log: quiet,
+    fetchImpl, assets: ['BTC'], ...options});
+  const refused = /refused without the access that openHeldout in research\/heldout-gate\.mjs issues/;
+  await assert.rejects(run({from: '2025-09-30', to: '2025-10-01'}), refused);
+  assert.throws(() => readManifest(dir, HELDOUT_R), refused);
+  assert.throws(() => loadSeries(dir, 'BTC', {range: HELDOUT_R}), refused);
+  assert.throws(() => storeCompleteness(dir, HELDOUT_R), refused);
+  assert.deepEqual(requests, []);
 });
 
 test('the library refuses the held-out range without the access openHeldout issues; the exploration range needs none', async t => {
@@ -371,7 +402,7 @@ test('engine.js is pinned to the engine at commit 6f6b693, and research/PROTOCOL
   }
 });
 
-test('one look only, in any clone: a run on record refuses fetch and run, and fetch refuses once a run has started', async t => {
+test('one look only, in any full clone: a run on record refuses fetch and run, and fetch refuses once a run has started', async t => {
   const now = RUN_AFTER + DAY, date = '2027-01-01T00:00:00Z';
   const {root, base, origin, git} = fixtureRepo(t), stub = await stubExchange(t);
   const fetchHere = where => fetchCommand({root: where, now, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0});
@@ -406,6 +437,35 @@ test('one look only, in any clone: a run on record refuses fetch and run, and fe
   other.git('commit', '--quiet', '-m', 'the marker removed');
   other.git('push', '--quiet', 'origin', 'main');
   assert.throws(() => openHeldout({purpose: 'fetch', root: other.root, now}), /a run has started: commits reachable from HEAD or origin\/main/);
+});
+
+test('a shallow clone is refused, since its history cannot show a run that was committed and then deleted', async t => {
+  const now = RUN_AFTER + DAY, date = '2027-01-01T00:00:00Z';
+  const {root, base, origin, git} = fixtureRepo(t), stub = await stubExchange(t);
+  // A run on record, then deleted, all on main: a full clone refuses on the history.
+  await runCommand({root, now, workers: 0, log: quiet});
+  git('add', '--', ...Object.values(OUT));
+  git('commit', '--quiet', '-m', 'the record');
+  git('rm', '--quiet', '--', ...Object.values(OUT));
+  git('commit', '--quiet', '-m', 'the record removed');
+  git('push', '--quiet', 'origin', 'main');
+  const onRecord = /a run has started: commits reachable from HEAD or origin\/main touch/;
+  const shallow = /the repository is a shallow clone, so its history cannot show whether a run has started/;
+  // A clone of depth 1 holds only the deletion commit: its history alone would not show the run.
+  const clone = join(base, 'shallow');
+  gitAt(base, date, 'clone', '--quiet', '--depth', '1', `file://${origin}`, clone);
+  assert.equal(gitAt(clone, date, 'rev-parse', '--is-shallow-repository').trim(), 'true');
+  assert.equal(gitAt(clone, date, 'log', '--format=%H', 'HEAD', '--', ...Object.values(OUT)).trim(), '');
+  for (const purpose of ['fetch', 'run'])
+    assert.throws(() => openHeldout({purpose, root: clone, now}), error => shallow.test(error.message) && !/could not fetch/.test(error.message));
+  await assert.rejects(fetchCommand({root: clone, now, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0}), shallow);
+  await assert.rejects(runCommand({root: clone, now, workers: 0, log: quiet}), shallow);
+  assert.deepEqual(outputs(clone), []);
+  assert.equal(stub.requests.length, 0);
+  // With the whole history fetched, the run on record refuses instead.
+  gitAt(clone, date, 'fetch', '--quiet', '--unshallow');
+  assert.throws(() => openHeldout({purpose: 'fetch', root: clone, now}), error => onRecord.test(error.message) && !shallow.test(error.message));
+  assert.deepEqual(runOnceGates({shallow: true}).length, 1);
 });
 
 test('receipts received before RUN_AFTER or the freeze are refused: the fetcher does not reuse them, a run is INVALID', async t => {
