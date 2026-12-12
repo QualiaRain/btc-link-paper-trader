@@ -3,7 +3,7 @@
 **Status: run on 2026-12-10. The record is [`RESULTS.md`](RESULTS.md) and
 [`results/exploration.json`](results/exploration.json).** It is exploration, not evidence. One of the 13,200
 settings, `R-h5-l10-b160-s0`, was labelled "confirmed and cost-robust", and the app's default setting lost on every
-valid window. See "Runs and records" below for how the run was recorded, a second run on another branch, an
+window it ran on. See "Runs and records" below for how the run was recorded, a second run on another branch, an
 independent reproduction, and an accidental fetch of candles from the held-out range.
 
 Simulated cash only. Nothing here places, models or prepares a real order.
@@ -74,7 +74,9 @@ node research/study.mjs            # about two minutes on four cores
 - **One look.** Both later runs recomputed the confirmation windows, the second run on its own version of the code
   and the 2026-12-12 rerun on the same code with candles downloaded again; both matched every shared number, so
   neither changed what was learned, but the protocol meant the confirmation windows to be looked at once, and both
-  are recorded here.
+  are recorded here. Later diagnostic runs also recomputed the confirmation windows: PR #17's diagnostics and
+  PR #18's amendment and stress scripts, which are in this repository only if those PRs are merged. Each reads the
+  record and writes only its own output files, so none can change the label (**Inferred** from their code).
 - **An accidental fetch from the held-out range, 2026-12-10.** Branch `claude/inspiring-knuth-15bl7t` records it at
   commit `cf6f877`, in `research/HELDOUT_CONTRACT.md` ("A recorded accidental fetch, 2026-12-10"). A reviewer
   agent's mutation test reached the exchange. It fetched real BTC and LINK candles for months 2025-09 through at
@@ -82,6 +84,10 @@ node research/study.mjs            # about two minutes on four cores
   simulation and deleted the folder. Grade: **Self-reported.** PR #15's draft `research/HOLDOUT_R.md` records the
   same event and says J accepted this exposure on 2026-12-11. That too is an agent's account (**Self-reported**).
   So data from 2025-09-30 on is still reserved for a held-out test, but some of it has been fetched once.
+- **Other data inside the held-out range.** The bundled sample, `data/sample.json`, runs from 2026-10-10 10:26 to
+  2026-10-11 16:25 UTC (**Measured**, its `periodStart` and `periodEnd`). Earlier reports and the cost table below
+  used it. Live mode shows current quotes, so anything seen in it also lies in the range (**Inferred**). So the
+  range is not wholly unseen. PR #15's draft of the held-out test states the same.
 - **Zero-volume rows.** The exchange returned a row for every minute, including 1,307 BTC rows and 80,696 LINK rows
   with zero volume. Every one of these is flat: open, high, low and close are equal. They were kept as returned,
   which is what the protocol and the code already did. The PR #13 description says J chose this before the run.
@@ -92,7 +98,7 @@ node research/study.mjs            # about two minutes on four cores
   priced from such a minute had no trade behind its price. Grade: **Measured** for all the counts in this and the
   bullet above (`node research/zero-volume-rows.mjs` on 2026-12-12, output in
   [`results/zero-volume-rows.json`](results/zero-volume-rows.json); all 138 month files match the SHA-256s in
-  `results/exploration.json`). PR #17's draft `research/DIAGNOSTICS.md` (section 8, not on `main`) reports that
+  `results/exploration.json`). PR #17's `research/DIAGNOSTICS.md` (section 8) reports that
   none of the 58 confirmation trades of `R-h5-l10-b160-s0` fills on such a row or has one in its lookback, and
   that 1 of its 490 design trades fills on one (**Measured** there).
 
