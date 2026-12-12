@@ -104,5 +104,5 @@ about 68% with 15 windows and 86% with 24. If its true gain is half that, about 
 | 15 | 2026-11-24 | now | 68% / 28% |
 | **24 (chosen)** | 2027-08-03 | after 2027-08-04 | 86% / 40% |
 
-The percentages above are plain one-sided t-test power, not the pass rule; the chance of passing under the pass rule itself is in `research/HOLDOUT_R_POWER.md` (Measured, written by `research/heldout-r-power.mjs`).
+The percentages above are an earlier estimate of plain one-sided t-test power, not the pass rule. The power script's own plain t-test on its draws gives slightly different figures. Both that t-test and the chance of passing under the pass rule itself are in `research/HOLDOUT_R_POWER.md` (Measured, written by `research/heldout-r-power.mjs`).
 
