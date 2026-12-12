@@ -181,6 +181,56 @@ test('hand case: a delayed decision whose fill frame is the last frame, or at th
   assert.deepEqual([g.fills, g.finalValue, g.variant.skippedTrades], [0, 1000, 1]);
 });
 
+test('hand case: with a delay and detail, exposure and drawdown count a position only from its fill frame', () => {
+  // LINK falls at frame 10: the decision on frame 10 buys, and the close-out at frame 15 sells. Exposure is the
+  // share of the 16 frames after whose processing LINK is held: from the fill frame f = 10 + k to frame 14.
+  const late = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 9.8, 9.9, 10, 10, 10, 10];
+  const lm = handMarket(late), lp = prepareWindow(lm, WINDOW);
+  for (const [k, held] of [[0, 5], [1, 4], [2, 3], [4, 1]]) {
+    const trades = [], run = variant.simulate(lm, lp, SETTING, DEFAULT, {delayFrames: k, detail: true, trades});
+    assert.deepEqual(trades.map(t => [t.side, t.i]), [['buy', 10 + k], ['sell', 15]], `delay ${k}`);
+    assert.equal(run.exposure.LINK, held / 16, `delay ${k}: LINK held after ${held} frames`);
+    assert.equal(run.exposure.BTC, 0);
+  }
+  // Base market, delay 2: LINK is bought at the frame-7 close (10) and sold at the frame-12 close (10.2). Frames 0
+  // to 6 are worth 1000; the lowest point is frame 7, the position marked at its exit value right after the buy.
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  const run = variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: 2, detail: true});
+  const qty = (500 / 1.0002) / (10 * 1.0003 * 1.0002), low = 500 + qty * 10 * 0.9997 * 0.9998 * 0.9998;
+  close(run.maxDrawdownPct, 100 * (1000 - low) / 1000, 'delay 2 drawdown');
+  assert.equal(run.exposure.LINK, 5 / 16);   // held after frames 7 to 11
+  // Detail changes no other number.
+  const {maxDrawdownPct, exposure, ...rest} = run;
+  assert.deepEqual(rest, variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: 2}));
+});
+
+test('skippedTrades counts only decisions with something to trade, and is the same with detail on or off', () => {
+  // Hand case: delay 5 on the base market. The frame-5 decision buys, but its fill frame is the next decision, so
+  // it counts. The frame-0 and frame-10 decisions hold nothing and pass no buy test, so they do not count.
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  for (const detail of [false, true])
+    assert.equal(variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: 5, detail}).variant.skippedTrades, 1, `detail ${detail}`);
+  // Synthetic markets: every delay from 1 to 4, detail on and off give the same result apart from the detail fields.
+  const random = mulberry32(1797);
+  let compared = 0, skipped = 0;
+  for (const {name, market: m} of MARKETS) {
+    for (const window of windowsOf(m, random, 3)) {
+      const p = prepareWindow(m, window);
+      for (const setting of settingsOf(random, 16).filter(s => !s.holdThrough && s.stopLossBps === 0)) {
+        for (const k of [1, 2, 3, 4]) {
+          const off = variant.simulate(m, p, setting, DEFAULT, {delayFrames: k});
+          const on = variant.simulate(m, p, setting, DEFAULT, {delayFrames: k, detail: true});
+          if (!off.valid) { assert.deepEqual(on, off); continue; }
+          const {maxDrawdownPct, exposure, ...rest} = on;
+          assert.deepEqual(rest, off, `${name} ${setting.id} delay ${k}`);
+          compared++; skipped += off.variant.skippedTrades;
+        }
+      }
+    }
+  }
+  assert.ok(compared >= 100 && skipped >= 1, `compared ${compared}, skipped ${skipped}`);
+});
+
 test('hand case: the next open fills a one-frame delay at the open of the fill frame; the close-out stays at the close', () => {
   const market = handMarket(), prepared = prepareWindow(market, WINDOW);
   const rows = market.LINK.time.length, open = new Float64Array(rows).fill(1), flat = new Float64Array(market.BTC.time.length).fill(100);

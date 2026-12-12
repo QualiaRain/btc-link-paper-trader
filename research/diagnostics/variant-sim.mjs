@@ -4,8 +4,8 @@
 // synthetic markets). The variants are NOT engine rules and no engine checks them; their answer sheet is the
 // hand-computed cases in research/diagnostics/variant-sim.test.mjs. Nothing the study or the held-out code runs
 // imports this file. The variant options (see simulate() at the end):
-//   delayFrames         a decision's trades are made k shared frames later (as the one-minute delay of the
-//                       held-out contract draft at cf6f877, generalised to k frames).
+//   delayFrames         a decision's trades are made k shared frames later (the one-minute delay of the superseded
+//                       held-out contract draft on the PR #11 branch, cf6f877, generalised to k frames).
 //   fillPrice           'close' (default) or 'open': with a delay, decision fills use the fill frame's open.
 //   extraHalfSpreadBps  added to the half-spread at every fill; the buy test still sees the costs object only, so
 //                       the trade set is the one the costs object gives.
@@ -287,25 +287,32 @@ function run(prepared, s, c, detail, v = OFF) {   // VARIANT: v
   for (let k = 0; k < decisions; k++) {
     // Most decisions at short horizons change nothing: no position, no stop on this frame, and neither buy test
     // passes (a skipped decision has ratio NaN). Only the detail marks would need this frame.
-    if (!detail && !(qty[0] > 0 || qty[1] > 0 || stopped[0] || stopped[1] || ratioBTC[k] > required || ratioLINK[k] > required))
-      continue;
+    const active = qty[0] > 0 || qty[1] > 0 || stopped[0] || stopped[1] || ratioBTC[k] > required || ratioLINK[k] > required;
+    if (!detail && !active) continue;
     const i = schedule[k];
     decisionFrame = i;   // VARIANT
+    let scanFrom = i + 1;   // VARIANT: the first frame the scan below marks
     if (v.delayFrames > 0) {
-      // VARIANT: the delay of the held-out contract draft (cf6f877, robustness check 2), for k frames. The buy tests
+      // VARIANT: a delay of k frames (the one-minute delay of the superseded held-out contract draft on the PR #11
+      // branch, cf6f877, robustness check 2, generalised to k frames; not part of any open PR). The buy tests
       // are this decision's, unchanged; its trades are made at the fill frame f = i + k, the k-th next shared frame
       // whatever the gaps, in the engine's order there (sell everything, size the budget from the cash after those
       // sells, then BTC and LINK at f's prices). When f is the window's last frame, or at or after the next decision
-      // frame, the trades are not made: positions stay until that decision's own trades or the close-out. Frame i
-      // is marked with the positions before the delayed trades; the scan below marks f after them.
-      if (detail) mark(i);
+      // frame, the trades are not made: positions stay until that decision's own trades or the close-out. Frames i
+      // to f - 1 are marked with the positions before the delayed trades; the scan below marks f on, after them.
+      // skippedTrades counts only decisions that had something to trade (a held position or a passing buy test),
+      // so it is the same with detail on or off (stops are refused with any variant, so stopped is always 0 here).
       const f = i + v.delayFrames, next = k + 1 < decisions ? schedule[k + 1] : n - 1;
       if (f < n - 1 && f < next) {
+        if (detail) { for (let j = i; j < f; j++) mark(j); scanFrom = f; }
         sell(0, f); sell(1, f);
         const budget = cash * allocation;
         if (wantsBuy(0, k)) buy(0, f, budget);
         if (wantsBuy(1, k)) buy(1, f, budget);
-      } else skippedTrades++;
+      } else {
+        if (detail) mark(i);
+        if (active) skippedTrades++;
+      }
     } else if (!s.holdThrough) {
       // engine ingest: close everything, size the budget once from cash, then BTC and LINK in order.
       sell(0, i); sell(1, i);
@@ -339,7 +346,7 @@ function run(prepared, s, c, detail, v = OFF) {   // VARIANT: v
           if (j === next) { stopped[0] = btc; stopped[1] = link; }
           else if (!detail && !(qty[0] > 0 || qty[1] > 0)) break;
         }
-        if (detail && j < next) mark(j);
+        if (detail && j < next && j >= scanFrom) mark(j);   // VARIANT: j >= scanFrom
       }
     }
   }
@@ -401,7 +408,10 @@ function benchmark(mids, n, initial, c) {
 // VARIANT options (see the top of this file): {delayFrames = 0, fillPrice = 'close', extraHalfSpreadBps = 0,
 // rangeHalfSpread = null, phaseMinutes = 0, candles = null, trades = null}. With any of them on, the setting must
 // have neither hold-through nor a stop loss, and the result carries variant: {skippedTrades, scoreStart}:
-// skippedTrades counts delayed decisions whose fill frame was the last frame or at or after the next decision.
+// skippedTrades counts delayed decisions that had something to trade (a held position or a passing buy test) and
+// whose fill frame was the last frame or at or after the next decision; it does not depend on options.detail. With
+// a delay and detail, the frames from the decision frame to the frame before the fill are marked with the positions
+// held before the delayed trades, so exposure and maxDrawdownPct count a position only from its fill frame.
 // phaseMinutes replays the window from prepared.start + m minutes (prepareWindow on the same end); the coverage
 // floor stays the caller's, read on the unshifted window. trades receives one entry per fill:
 // {side, a (0 BTC, 1 LINK), i (fill frame), decision (decision frame; the last frame for the close-out), qty,
