@@ -140,11 +140,16 @@ const duration = ms => {
 // clock) may fetch from a loopback host only. All of this is checked before any request and any read. For HELDOUT_R
 // a stored month is kept only when none of its receipts was received before the access's notBefore (research/
 // dataset.mjs earlyReceipts); a month that holds one is refused, not reused or quietly replaced. A month it would
-// fetch again is refused too when the receipts file on disk for it holds an early receipt (earlyInReceipts).
+// fetch again is refused too when the receipts file on disk for it holds an early receipt (earlyInReceipts). And an
+// answer the server dates (HTTP Date) before notBefore's second is refused before anything of it is stored: the local
+// clock is ahead of the exchange's, and the data may not be complete yet. This last refusal always holds for a real
+// access. For a test access it holds when `refuseEarlyAnswers` is true, which research/heldout-r.mjs fetchCommand
+// always passes; direct calls with a test access leave it out, so that tests can still build a store with early
+// receipts and check the refusals above.
 // `clock` (tests only, loopback only) dates the receipts and manifest entries instead of Date.now.
 export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION, access = null,
   baseUrl = COINBASE_URL, pauseMs = 250, maxAttempts = 6, backoffMs = 500, timeoutMs = 15000,
-  fetchImpl = globalThis.fetch, log = console.error, clock = Date.now} = {}) {
+  fetchImpl = globalThis.fetch, log = console.error, clock = Date.now, refuseEarlyAnswers = false} = {}) {
   // ---- the hard guard and every other refusal, before any request exists
   checkRange(range);
   if (from === undefined) from = iso(range.from).slice(0, 10);
@@ -174,6 +179,8 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
     if (access.purpose !== 'fetch') throw new Error('the held-out range is fetched only with an access opened for a fetch');
     if (access.test && !base.loopback) throw new Error(`a test access fetches from a loopback host only; refused: ${baseUrl}`);
   }
+  if (typeof refuseEarlyAnswers !== 'boolean') throw new Error('refuseEarlyAnswers must be true or false');
+  const earlyAnswerBefore = range === HELDOUT_R && (!access.test || refuseEarlyAnswers) ? Math.floor(access.notBefore / 1000) * 1000 : -Infinity;
 
   // ---- plan: which months, which chunks, which are already complete
   const manifest = readManifest(dir, range, access) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(range), assets: {}};
@@ -246,7 +253,16 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
           // A fixed text: the parser's own message quotes the body, and no response text belongs in an error.
           try { rows = JSON.parse(utf8.decode(body)); }
           catch { failure = new Error(`invalid JSON (${body.length} bytes)`); failure.retryable = false; }
-          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: clock(), httpDate: response.headers.get('date'),
+          // HELDOUT_R: an answer dated before notBefore is refused, not retried and not stored (earlyInReceipts
+          // would count it as early, and the month could then never be used).
+          const httpDate = response.headers.get('date'), dated = httpDate === null ? NaN : Date.parse(httpDate);
+          if (!failure && dated < earlyAnswerBefore) {
+            failure = new Error(`the server dates its answer ${iso(dated)}, before ${iso(access.notBefore)} (the later of ` +
+              "the test's RUN_AFTER and the freeze): this computer's clock is ahead. Nothing of it was stored. Correct the " +
+              `clock, wait until the exchange's time is past ${iso(access.notBefore)}, and fetch again`);
+            failure.retryable = false;
+          }
+          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: clock(), httpDate,
             sha256: sha256Hex(body), rowCount: Array.isArray(rows) ? rows.length : 0, attempts: attempt + 1}};
         }
       } catch (error) {

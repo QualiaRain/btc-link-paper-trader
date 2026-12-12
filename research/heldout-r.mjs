@@ -10,8 +10,9 @@
 // the one function that also opens the HELDOUT_R range of research/dataset.mjs and research/fetch-candles.mjs):
 //   * the clock is at or after RUN_AFTER, an hour after the last candle of window 23 closes;
 //   * research/HOLDOUT_R.md says "Status: FROZEN" in its status line;
-//   * this module, every module the test runs and HOLDOUT_R.md itself are committed and unmodified;
-//   * no run has started: no output file exists, and no commit reachable from HEAD or origin/main touches one.
+//   * this module, every module the test runs and HOLDOUT_R.md itself are committed and unmodified, and the same as
+//     at the freeze commit (the newest commit that changed HOLDOUT_R.md);
+//   * no run has started: no output file exists, and no commit on HEAD, origin/main or any other branch touches one.
 // So `fetch`, like `run`, refuses once a run has started: one look only. A run that starts and then fails writes its
 // record with the label INVALID and the cause. Every receipt in the store must be received at or after the access's
 // notBefore (the later of RUN_AFTER and the freeze commit): the fetcher will not reuse a month that breaks this, and a
@@ -22,14 +23,15 @@
 // k = 1 and the bar is 0.05. The label is "PASSED" exactly when the exploration's machinery would say "confirmed
 // and cost-robust" for this one nominee, and "FAILED" otherwise; HOLDOUT_R.md, "Pass rules", says why that is the
 // same rule. Data comes only from the HELDOUT_R range of research/dataset.mjs.
-import {mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync, realpathSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {ASSETS, MINUTE, DAY} from './windows.mjs';
-import {HELDOUT_R, earlyReceipts, loadSeries, publicManifest, receiptsFromExchange, receiptsSummary, sha256Hex,
+import {HELDOUT_R, earlyReceipts, loadSeries, publicManifest, receiptsFromExchange, receiptsSummary,
   storeCompleteness, SOURCE} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
-import {MODULES, OUT, RULES_FILE, RUN_AFTER, openHeldout} from './heldout-gate.mjs';
+import {MODULES, OUT, RULES_FILE, RUN_AFTER, STARTED_REF, checkHeldoutAccess, headBlobHashes, openHeldout} from './heldout-gate.mjs';
 import {familySettings} from './settings.mjs';
 import {comparisonReturns, confirmNominees, exactCheck, prepareWindows, referenceFor} from './study.mjs';
 
@@ -128,7 +130,10 @@ export function renderReport(record) {
 const replacer = (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? null
   : value instanceof Float64Array ? Array.from(value, x => (Number.isFinite(x) ? x : null)) : value);
 
-function write(root, path, text) {
+// Only with the access openHeldout issued for this root; a test access never writes inside this checkout.
+function write(access, path, text) {
+  const root = access.root;
+  checkHeldoutAccess(access, join(root, path));
   mkdirSync(dirname(join(root, path)), {recursive: true});
   writeFileSync(join(root, path), text, {flag: 'wx'});     // never replaces a file
 }
@@ -147,7 +152,9 @@ export async function fetchCommand({root, now, log = console.error, ...options} 
   const unknown = Object.keys(options).filter(key => !FETCH_OPTIONS.includes(key));
   if (unknown.length) throw new Error(`fetchCommand: unknown option ${unknown.join(', ')}`);
   const access = openHeldout({purpose: 'fetch', root, now});
-  return fetchCandles({range: HELDOUT_R, access, dir: join(access.root, DATA_DIR), log, ...options});
+  // An answer the exchange dates before the access's notBefore is refused, nothing of it stored (research/
+  // fetch-candles.mjs): a local clock that runs ahead must not turn into an INVALID store.
+  return fetchCandles({range: HELDOUT_R, access, dir: join(access.root, DATA_DIR), log, ...options, refuseEarlyAnswers: true});
 }
 
 export async function runCommand({root, now, workers = 4, log = console.error} = {}) {
@@ -155,13 +162,17 @@ export async function runCommand({root, now, workers = 4, log = console.error} =
   root = access.root; now = access.now;           // openHeldout has refused if any output file exists or is on record
   // The record's times follow the given clock (now, then the time elapsed since), so a test's record is dated by it.
   const began = Date.now(), clock = () => now + (Date.now() - began);
-  const dir = join(root, DATA_DIR), rulesBytes = readFileSync(join(root, RULES_FILE));
-  const commit = access.head;
+  const dir = join(root, DATA_DIR), commit = access.head;
+  // Each file's SHA-256 is that of its blob at HEAD, which the gate has checked against the bytes on disk; it does not
+  // depend on the line endings of the checkout.
+  const hashes = headBlobHashes(root, MODULES);
   const base = {format: FORMAT, startedAt: new Date(now).toISOString(), receiptsNotBefore: new Date(access.notBefore).toISOString(),
-    rules: {file: RULES_FILE, sha256: sha256Hex(rulesBytes), freezeCommitTime: iso(access.freezeTime)},
-    code: {commit, node: process.version,
-      modules: MODULES.map(file => ({file, sha256: sha256Hex(readFileSync(join(root, file)))}))}};
-  write(root, OUT.started, JSON.stringify(base, null, 2) + '\n');
+    rules: {file: RULES_FILE, sha256: hashes.get(RULES_FILE), freezeCommit: access.freezeCommit, freezeCommitTime: iso(access.freezeTime)},
+    code: {commit, node: process.version, modules: MODULES.map(file => ({file, sha256: hashes.get(file)}))}};
+  // The ref first: if git cannot write it, nothing has started. Then the marker file.
+  checkHeldoutAccess(access, join(root, OUT.started));
+  execFileSync('git', ['update-ref', STARTED_REF, commit], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+  write(access, OUT.started, JSON.stringify(base, null, 2) + '\n');
   let record;
   try {
     const early = earlyReceipts(dir, HELDOUT_R, access.notBefore, access);
@@ -179,8 +190,8 @@ export async function runCommand({root, now, workers = 4, log = console.error} =
   } catch (error) {
     record = {...base, finishedAt: new Date(clock()).toISOString(), label: 'INVALID', cause: error.message};
   }
-  write(root, OUT.record, JSON.stringify(record, replacer, 2) + '\n');
-  write(root, OUT.report, renderReport(record));
+  write(access, OUT.record, JSON.stringify(record, replacer, 2) + '\n');
+  write(access, OUT.report, renderReport(record));
   return record;
 }
 
