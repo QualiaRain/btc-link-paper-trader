@@ -1,10 +1,16 @@
-// Tests for the held-out test of R-h5-l10-b160-s0 (research/heldout-r.mjs, research/HOLDOUT_R.md). Synthetic data
-// and a stub fetch on a loopback address only: nothing here reaches the network or the real held-out candles.
+// Tests for the held-out test of R-h5-l10-b160-s0 (research/heldout-r.mjs, research/HOLDOUT_R.md). Hermetic:
+// synthetic data only; every command runs against a temporary git repository (with a bare "origin" beside it) and a
+// clock the test gives; every candle request goes to a stub exchange on a loopback port. A guard installed below
+// refuses, and records, any request or socket to a host that is not loopback, and the last test checks that none
+// was attempted and that this checkout's output files are as they were.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import net from 'node:net';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, rangeMonths, readManifest,
   storeCompleteness, explorationMonths} from './dataset.mjs';
@@ -18,6 +24,109 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const utc = text => Date.parse(text);
 const tmp = t => { const dir = mkdtempSync(join(tmpdir(), 'heldout-r-')); t.after(() => rmSync(dir, {recursive: true, force: true})); return dir; };
 const quiet = () => {};
+// "Today" for these tests: the clock is always given, never read.
+const TODAY = utc('2026-12-12T00:00:00Z');
+
+// ---------------------------------------------------------------------------------------------------------------
+// The offline guard. In this process, a fetch() to a host that is not loopback is refused before it is sent, and so
+// is a TCP or TLS socket to one (net.Socket.prototype.connect, which fetch and tls also use). Each attempt is
+// recorded in `contacted`; the last test of this file requires it to be empty.
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const contacted = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  if (!LOOPBACK_HOSTS.has(url.hostname.replace(/^\[|\]$/g, ''))) {
+    contacted.push(`fetch ${url.origin}`);
+    throw new Error(`offline test: a request to ${url.origin} was refused`);
+  }
+  return realFetch(input, init);
+};
+const realConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function connect(...args) {
+  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const options = first !== null && typeof first === 'object' ? first : {port: first, host: typeof args[1] === 'string' ? args[1] : undefined};
+  if (options.path === undefined) {
+    const host = String(options.host ?? 'localhost').replace(/^\[|\]$/g, '');
+    if (!LOOPBACK_HOSTS.has(host)) {
+      contacted.push(`socket ${host}:${options.port}`);
+      process.nextTick(() => this.destroy(new Error(`offline test: a connection to ${host} was refused`)));
+      return this;
+    }
+  }
+  return realConnect.apply(this, args);
+};
+// This checkout's output files as they were when the tests began: no test may create one.
+const OUTPUTS_AT_START = Object.values(OUT).map(path => existsSync(join(ROOT, path)));
+
+// ---------------------------------------------------------------------------------------------------------------
+// Temporary repositories. Each holds a copy of every file of MODULES, committed and pushed to a bare "origin" beside
+// it, so the commands' git checks read the copy, never this checkout. Commits carry a fixed date.
+const GIT_ENV = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'fixture',
+  GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid'};
+const gitAt = (cwd, date, ...args) => execFileSync('git', args, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  env: {...GIT_ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date}});
+const DRAFT_STATUS = /^> \*\*Status: DRAFT, not frozen, not run\.\*\*/m;
+function frozenRules(text) {
+  const frozen = text.replace(DRAFT_STATUS, '> **Status: FROZEN (a test fixture, not an approval).**');
+  assert.notEqual(frozen, text, 'the rules file no longer starts with the draft status line this fixture replaces');
+  return frozen;
+}
+function fixtureRepo(t, {frozen = true, date = '2027-01-01T00:00:00Z'} = {}) {
+  const base = tmp(t), origin = join(base, 'origin.git'), root = join(base, 'repo');
+  gitAt(base, date, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
+  gitAt(base, date, 'init', '--quiet', '--initial-branch=main', root);
+  for (const file of MODULES) {
+    mkdirSync(dirname(join(root, file)), {recursive: true});
+    copyFileSync(join(ROOT, file), join(root, file));
+  }
+  if (frozen) writeFileSync(join(root, RULES_FILE), frozenRules(readFileSync(join(ROOT, RULES_FILE), 'utf8')));
+  const git = (...args) => gitAt(root, date, ...args);
+  git('add', '--', ...MODULES);
+  git('commit', '--quiet', '-m', 'fixture');
+  git('remote', 'add', 'origin', origin);
+  git('push', '--quiet', 'origin', 'main');
+  return {base, root, origin, git, gitOn: (when, ...args) => gitAt(root, when, ...args)};
+}
+const outputs = root => Object.values(OUT).filter(path => existsSync(join(root, path)));
+
+// A stub exchange on a loopback port: answers /products/<ASSET>-USD/candles with one row per minute bucket it asks
+// for (newest first, as the exchange answers), on a smooth made-up price path, and records every request. The Date
+// header follows `clock`.
+async function stubExchange(t, {clock = () => TODAY} = {}) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1'), match = /^\/products\/(BTC|LINK)-USD\/candles$/.exec(url.pathname);
+    const start = Date.parse(url.searchParams.get('start')), end = Date.parse(url.searchParams.get('end'));
+    requests.push({asset: match?.[1], start, end});
+    if (!match || !Number.isFinite(start) || !Number.isFinite(end)) { response.writeHead(404); response.end('[]'); return; }
+    const rows = [];
+    for (let t = end; t >= start; t -= MINUTE) {
+      const m = t / MINUTE, close = (match[1] === 'BTC' ? 60000 : 15) * (1 + 0.004 * Math.sin(m / 37) + 0.002 * Math.sin(m / 911));
+      rows.push([t / 1000, close * 0.999, close * 1.001, close, close, 1]);
+    }
+    response.writeHead(200, {'content-type': 'application/json', date: new Date(clock()).toUTCString()});
+    response.end(JSON.stringify(rows));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return {baseUrl: `http://127.0.0.1:${server.address().port}/`, requests};
+}
+
+test('the offline guard refuses every host but loopback (checked on its own attempts, which are then cleared)', async t => {
+  const before = contacted.length;
+  await assert.rejects(fetch('https://api.exchange.coinbase.com/products/BTC-USD/candles'), /offline test: a request to https:\/\/api\.exchange\.coinbase\.com/);
+  const socket = net.connect({host: '192.0.2.1', port: 443});              // TEST-NET-1: never routed
+  const error = await new Promise(resolve => socket.on('error', resolve));
+  assert.match(error.message, /offline test: a connection to 192\.0\.2\.1 was refused/);
+  assert.deepEqual(contacted.slice(before), ['fetch https://api.exchange.coinbase.com', 'socket 192.0.2.1:443']);
+  contacted.length = before;                                              // the guard's own check is not a contact
+  const stub = await stubExchange(t);
+  const response = await fetch(`${stub.baseUrl}products/BTC-USD/candles?granularity=60&start=2027-08-04T00:00:00.000Z&end=2027-08-04T00:01:00.000Z`);
+  assert.equal((await response.json()).length, 2);
+  assert.equal(stub.requests.length, 1);
+  assert.equal(contacted.length, before);
+});
 
 test('the HELDOUT_R range is fixed, and the exploration range is unchanged', () => {
   assert.equal(HELDOUT_R.from, utc('2025-09-30T00:00:00Z'));
@@ -73,33 +182,41 @@ test('gates: too early, not frozen and uncommitted files each refuse', () => {
   assert.ok(MODULES.includes(RULES_FILE) && MODULES.includes('engine.js') && MODULES.includes('research/heldout-r.mjs'));
 });
 
-test('the commands refuse today, before any request or any file', async () => {
-  const before = Object.values(OUT).map(path => existsSync(join(ROOT, path)));
-  await assert.rejects(fetchCommand({now: Date.now(), log: quiet}), /fetch refused: too early.*not frozen/);
-  await assert.rejects(runCommand({now: Date.now(), log: quiet}), /run refused: too early.*not frozen/);
+test('the commands refuse today, before any request or any file', async t => {
+  // A repository holding the rules as they stand (draft), today's clock, and a stub exchange that counts requests.
+  const {root} = fixtureRepo(t, {frozen: false}), stub = await stubExchange(t);
+  const before = Object.values(OUT).map(path => existsSync(join(root, path)));
+  await assert.rejects(fetchCommand({root, now: TODAY, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0}), /fetch refused: too early.*not frozen/);
+  await assert.rejects(runCommand({root, now: TODAY, log: quiet}), /run refused: too early.*not frozen/);
   // Even with the clock past the end, the draft rules refuse.
-  await assert.rejects(runCommand({now: RUN_AFTER + DAY, log: quiet}), /run refused: .*not frozen/);
-  assert.deepEqual(Object.values(OUT).map(path => existsSync(join(ROOT, path))), before);
+  await assert.rejects(runCommand({root, now: RUN_AFTER + DAY, log: quiet}), /run refused: .*not frozen/);
+  await assert.rejects(fetchCommand({root, now: RUN_AFTER + DAY, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0}), /fetch refused: .*not frozen/);
+  assert.deepEqual(Object.values(OUT).map(path => existsSync(join(root, path))), before);
+  assert.equal(stub.requests.length, 0);
+  assert.equal(existsSync(join(root, '.research-heldout-r')), false);
 });
 
-// A stub exchange on a loopback base: answers every candle request with one row per minute it asks for, and
-// records the requests. No socket is opened.
-function stubExchange() {
-  const requests = [];
-  const fetchImpl = async url => {
-    const query = new URL(url).searchParams, start = Date.parse(query.get('start')), end = Date.parse(query.get('end'));
-    requests.push({start, end});
-    const rows = [];
-    for (let t = end; t >= start; t -= MINUTE) rows.push([t / 1000, 99, 101, 100, 100.5, 1]);
-    return new Response(JSON.stringify(rows), {status: 200, headers: {date: new Date().toUTCString()}});
-  };
-  return {fetchImpl, requests};
-}
+test('a run that starts writes its marker and its record in its own repository, whatever happens, and never runs twice', async t => {
+  const {root} = fixtureRepo(t);
+  // Frozen rules, committed modules, the clock past the end, but no store: the run starts, then records INVALID.
+  const record = await runCommand({root, now: RUN_AFTER + DAY, workers: 0, log: quiet});
+  assert.equal(record.label, 'INVALID');
+  assert.match(record.cause, /no manifest/);
+  assert.equal(record.startedAt, new Date(RUN_AFTER + DAY).toISOString());
+  assert.ok(Date.parse(record.finishedAt) >= RUN_AFTER + DAY);
+  assert.deepEqual(outputs(root).sort(), Object.values(OUT).sort());
+  const written = JSON.parse(readFileSync(join(root, OUT.record), 'utf8'));
+  assert.equal(written.label, 'INVALID');
+  assert.deepEqual(written.code.modules.map(m => m.file), [...MODULES]);
+  assert.match(readFileSync(join(root, OUT.report), 'utf8'), /## Label: \*\*INVALID\*\*/);
+  // One look only.
+  await assert.rejects(runCommand({root, now: RUN_AFTER + 2 * DAY, workers: 0, log: quiet}), /run refused: .*exists/);
+});
 
 test('fetching the held-out range: its own bounds, its own store, refused as the exploration store', async t => {
-  const dir = tmp(t), stub = stubExchange();
-  const run = options => fetchCandles({dir, range: HELDOUT_R, baseUrl: 'http://127.0.0.1:9/', pauseMs: 0, log: quiet,
-    fetchImpl: stub.fetchImpl, assets: ['BTC'], ...options});
+  const dir = tmp(t), stub = await stubExchange(t);
+  const run = options => fetchCandles({dir, range: HELDOUT_R, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet,
+    assets: ['BTC'], ...options});
   await assert.rejects(run({from: '2025-09-29', to: '2025-10-01'}), /before the held-out .* range/);
   await assert.rejects(run({from: '2027-08-01', to: '2027-08-05'}), /reaches the reserved range beyond the held-out/);
   await assert.rejects(run({range: {...HELDOUT_R}}), /Unknown range/);
@@ -111,7 +228,7 @@ test('fetching the held-out range: its own bounds, its own store, refused as the
   // The same store read as the exploration's is refused, and the exploration fetcher refuses to write into it.
   assert.throws(() => readManifest(dir), /other bounds/);
   assert.throws(() => loadSeries(dir, 'BTC'), /other bounds/);
-  await assert.rejects(fetchCandles({dir, baseUrl: 'http://127.0.0.1:9/', pauseMs: 0, log: quiet, fetchImpl: stub.fetchImpl,
+  await assert.rejects(fetchCandles({dir, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet,
     assets: ['BTC'], from: '2025-09-01', to: '2025-09-02'}), /other bounds/);
   const series = loadSeries(dir, 'BTC', {range: HELDOUT_R});
   assert.equal(series.time.length, 1440);
@@ -165,4 +282,9 @@ test('full size on synthetic data: all 24 windows run, window 0 warms up on 2025
   assert.equal(result.exactCheck[0].windowsCompared, 24);
   assert.equal(result.windows.from, '2025-10-01T00:00:00.000Z');
   assert.equal(result.coverage.at(-1).end, '2027-08-03T23:59:00.000Z');
+});
+
+test('last: no test in this file tried to reach a host other than loopback, and no output file of this checkout changed', () => {
+  assert.deepEqual(contacted, []);
+  assert.deepEqual(Object.values(OUT).map(path => existsSync(join(ROOT, path))), OUTPUTS_AT_START);
 });

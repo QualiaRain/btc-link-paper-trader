@@ -85,8 +85,8 @@ export function gates({now, rulesText, uncommitted}) {
   return problems;
 }
 
-function readGates(now) {
-  return gates({now, rulesText: readFileSync(join(REPOSITORY, RULES_FILE), 'utf8'), uncommitted: uncommittedFiles()});
+function readGates(now, root = REPOSITORY) {
+  return gates({now, rulesText: readFileSync(join(root, RULES_FILE), 'utf8'), uncommitted: uncommittedFiles(MODULES, root)});
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -163,32 +163,42 @@ export function renderReport(record) {
 const replacer = (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? null
   : value instanceof Float64Array ? Array.from(value, x => (Number.isFinite(x) ? x : null)) : value);
 
-function write(path, text) {
-  mkdirSync(dirname(join(REPOSITORY, path)), {recursive: true});
-  writeFileSync(join(REPOSITORY, path), text, {flag: 'wx'});     // never replaces a file
+function write(root, path, text) {
+  mkdirSync(dirname(join(root, path)), {recursive: true});
+  writeFileSync(join(root, path), text, {flag: 'wx'});     // never replaces a file
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Commands
+//
+// `root` (the repository) and the fetcher's `baseUrl`, `fetchImpl`, `pauseMs` and `backoffMs` exist for the tests,
+// which run both commands against a temporary repository and a loopback stub exchange. The command line passes none
+// of them: the real repository and the exchange.
 
-export async function fetchCommand({now = Date.now(), log = console.error} = {}) {
-  const problems = readGates(now);
+const FETCH_OPTIONS = ['baseUrl', 'fetchImpl', 'pauseMs', 'backoffMs'];
+
+export async function fetchCommand({root = REPOSITORY, now = Date.now(), log = console.error, ...options} = {}) {
+  const unknown = Object.keys(options).filter(key => !FETCH_OPTIONS.includes(key));
+  if (unknown.length) throw new Error(`fetchCommand: unknown option ${unknown.join(', ')}`);
+  const problems = readGates(now, root);
   if (problems.length) throw new Error(`fetch refused: ${problems.join('; ')}`);
-  return fetchCandles({range: HELDOUT_R, dir: join(REPOSITORY, DATA_DIR), log});
+  return fetchCandles({range: HELDOUT_R, dir: join(root, DATA_DIR), log, ...options});
 }
 
-export async function runCommand({now = Date.now(), workers = 4, log = console.error} = {}) {
-  const problems = readGates(now);
+export async function runCommand({root = REPOSITORY, now = Date.now(), workers = 4, log = console.error} = {}) {
+  const problems = readGates(now, root);
   if (problems.length) throw new Error(`run refused: ${problems.join('; ')}`);
   for (const path of Object.values(OUT))
-    if (existsSync(join(REPOSITORY, path)))
+    if (existsSync(join(root, path)))
       throw new Error(`run refused: ${path} exists, so the test has already started once; it is never run again`);
-  const dir = join(REPOSITORY, DATA_DIR), rulesBytes = readFileSync(join(REPOSITORY, RULES_FILE));
-  const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: REPOSITORY, encoding: 'utf8'}).trim();
+  // The record's times follow the given clock (now, then the time elapsed since), so a test's record is dated by it.
+  const began = Date.now(), clock = () => now + (Date.now() - began);
+  const dir = join(root, DATA_DIR), rulesBytes = readFileSync(join(root, RULES_FILE));
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
   const base = {format: FORMAT, startedAt: new Date(now).toISOString(), rules: {file: RULES_FILE, sha256: sha256Hex(rulesBytes)},
     code: {commit, node: process.version,
-      modules: MODULES.map(file => ({file, sha256: sha256Hex(readFileSync(join(REPOSITORY, file)))}))}};
-  write(OUT.started, JSON.stringify(base, null, 2) + '\n');
+      modules: MODULES.map(file => ({file, sha256: sha256Hex(readFileSync(join(root, file)))}))}};
+  write(root, OUT.started, JSON.stringify(base, null, 2) + '\n');
   let record;
   try {
     const store = storeCompleteness(dir, HELDOUT_R), receipts = receiptsFromExchange(dir, HELDOUT_R);
@@ -197,13 +207,13 @@ export async function runCommand({now = Date.now(), workers = 4, log = console.e
         `${receipts.elsewhere.length} months with receipts from elsewhere)`);
     const market = Object.fromEntries(ASSETS.map(asset => [asset, loadSeries(dir, asset, {range: HELDOUT_R})]));
     const result = await evaluate({market, workers, onProgress: log});
-    record = {...base, finishedAt: new Date().toISOString(), data: {manifest: publicManifest(dir, HELDOUT_R),
+    record = {...base, finishedAt: new Date(clock()).toISOString(), data: {manifest: publicManifest(dir, HELDOUT_R),
       receipts: receiptsSummary(dir, HELDOUT_R)}, ...result};
   } catch (error) {
-    record = {...base, finishedAt: new Date().toISOString(), label: 'INVALID', cause: error.message};
+    record = {...base, finishedAt: new Date(clock()).toISOString(), label: 'INVALID', cause: error.message};
   }
-  write(OUT.record, JSON.stringify(record, replacer, 2) + '\n');
-  write(OUT.report, renderReport(record));
+  write(root, OUT.record, JSON.stringify(record, replacer, 2) + '\n');
+  write(root, OUT.report, renderReport(record));
   return record;
 }
 
