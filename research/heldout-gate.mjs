@@ -11,10 +11,13 @@
 //      marked assume-unchanged or skip-worktree, and its bytes on disk have the SHA-256 of its blob at HEAD (a
 //      change git hides shows here);
 //   4. engine.js is the engine at commit 6f6b693 (REFERENCE_ENGINE, the protocol's reference);
-//   5. after `git fetch origin main`: HEAD is origin/main or an ancestor of it, and research/HOLDOUT_R.md at HEAD is
+//   5. no run has started: no output file of OUT exists in the working tree, and no commit reachable from HEAD or
+//      from origin/main touches one (one look only, for a fetch as for a run, in any clone);
+//   6. after `git fetch origin main`: HEAD is origin/main or an ancestor of it, and research/HOLDOUT_R.md at HEAD is
 //      the same blob as on origin/main. "Status: FROZEN" is a line anyone can write; this ties it to main.
-// Checks 1 and 2 need no git and checks 3 and 4 only the local repository; check 5 reaches the remote and runs only
-// when 1 to 4 hold, so a refusal today never touches the network.
+// Checks 1 and 2 need no git and checks 3 to 5 only the local repository (5 for HEAD's history); check 6, and check 5
+// for origin/main's history, reach the remote and run only when 1 to 5 hold, so a refusal today never touches the
+// network.
 //
 // What this is not: a security boundary. `root` and `now` can be given from code, so that tests can run against a
 // temporary repository and a chosen clock. An access issued that way is marked `test`: the fetcher then refuses any
@@ -31,7 +34,7 @@ export const RULES_FILE = 'research/HOLDOUT_R.md';
 // An hour after the last candle of window 23 closes (research/heldout-r.mjs checks that this is HELDOUT_R.to plus
 // 60 minutes; research/dataset.mjs is not imported here, so the value is written out).
 export const RUN_AFTER = Date.parse('2027-08-04T01:00:00Z');
-// What a run writes.
+// What a run writes. Any of them in the working tree or in the history means a run has started.
 export const OUT = Object.freeze({record: 'research/results/holdout-r.json', report: 'research/HOLDOUT_R_RESULTS.md',
   started: 'research/results/holdout-r.started.json'});
 // Every file whose content decides the result, this gate included, and research/PROTOCOL.md, which HOLDOUT_R.md
@@ -52,6 +55,7 @@ export const PURPOSES = Object.freeze(['fetch', 'run']);
 const iso = t => (Number.isFinite(t) ? new Date(t).toISOString() : null);
 const sha256Hex = bytes => createHash('sha256').update(bytes).digest('hex');
 const firstLine = error => String(error?.stderr || error?.message || error).trim().split('\n')[0];
+const list = (items, count = 5) => items.slice(0, count).join(', ') + (items.length > count ? ` and ${items.length - count} more` : '');
 
 // ---------------------------------------------------------------------------------------------------------------
 // Pure checks: each takes facts a caller has read and returns the reasons to refuse, [] when there is none.
@@ -80,6 +84,16 @@ export function localGates({flagged = [], differsFromHead = [], engineSha256}) {
   if (engineSha256 !== REFERENCE_ENGINE.sha256)
     problems.push(`engine.js is not the engine at commit ${REFERENCE_ENGINE.commit}, the protocol's reference ` +
       `(SHA-256 ${engineSha256 ?? 'unreadable'}, expected ${REFERENCE_ENGINE.sha256})`);
+  return problems;
+}
+
+// One look only: an output file in the working tree, or a commit that touches one.
+export function runOnceGates({startedFiles = [], startedCommits = []}) {
+  const problems = [];
+  if (startedFiles.length) problems.push(`a run has started: ${startedFiles.join(', ')} exists; the test is never run again`);
+  if (startedCommits.length)
+    problems.push(`a run has started: commits reachable from HEAD or ${MAIN.remote}/${MAIN.branch} touch ` +
+      `${Object.values(OUT).join(' or ')} (${list(startedCommits.map(c => c.slice(0, 12)))}); the test is never run again`);
   return problems;
 }
 
@@ -132,12 +146,12 @@ function headBlobHashes(root, files) {
   return hashes;
 }
 
-// What checks 2 to 4 need, from the working tree and the local repository only.
+// What checks 2 to 5 need, from the working tree and the local repository only.
 export function localFacts(root = REPOSITORY) {
   const at = file => join(root, file);
   const facts = {rulesText: existsSync(at(RULES_FILE)) ? readFileSync(at(RULES_FILE), 'utf8') : '',
-    uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], engineSha256: null, head: null,
-    gitError: null};
+    uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], engineSha256: null,
+    startedFiles: Object.values(OUT).filter(file => existsSync(at(file))), startedCommits: [], head: null, gitError: null};
   try { facts.engineSha256 = sha256Hex(readFileSync(at('engine.js'))); } catch { /* reported as unreadable */ }
   try {
     const git = gitIn(root);
@@ -151,11 +165,13 @@ export function localFacts(root = REPOSITORY) {
       try { bytes = readFileSync(at(file)); } catch { return true; }
       return blobs.get(file) !== sha256Hex(bytes);
     });
+    facts.startedCommits = git('log', '--format=%H', 'HEAD', '--', ...Object.values(OUT)).split('\n').filter(Boolean);
   } catch (error) { facts.gitError = firstLine(error); }
   return facts;
 }
 
-// Check 5's facts: fetch origin's main into refs/remotes/origin/main, then compare HEAD and the rules with it.
+// Check 6's facts, and check 5's for origin/main: fetch origin's main into refs/remotes/origin/main, then compare HEAD
+// and the rules with it, and list the commits on it that touch an output file.
 export function mainFacts(root = REPOSITORY) {
   const git = gitIn(root);
   try { git('fetch', '--quiet', '--no-tags', MAIN.remote, `+refs/heads/${MAIN.branch}:${MAIN.ref}`); }
@@ -167,6 +183,7 @@ export function mainFacts(root = REPOSITORY) {
     const blob = rev => { try { return git('rev-parse', '--verify', `${rev}:${RULES_FILE}`).trim(); } catch { return null; } };
     facts.rulesAtHead = blob('HEAD');
     facts.rulesOnMain = blob(MAIN.ref);
+    facts.startedCommits = git('log', '--format=%H', MAIN.ref, '--', ...Object.values(OUT)).split('\n').filter(Boolean);
     return facts;
   } catch (error) { return {fetchError: firstLine(error)}; }
 }
@@ -189,10 +206,11 @@ export function openHeldout({purpose, root, now} = {}) {
   const local = localFacts(repository);
   const problems = [...gates({now: clock, rulesText: local.rulesText, uncommitted: local.uncommitted})];
   if (local.gitError) problems.push(`git cannot read the repository (${local.gitError})`);
-  problems.push(...localGates(local));
+  problems.push(...localGates(local), ...runOnceGates(local));
   if (problems.length) refuse(problems);
   const main = mainFacts(repository);
   problems.push(...mainGates(main));
+  if (!main.fetchError) problems.push(...runOnceGates({startedCommits: main.startedCommits}));
   if (main.head && main.head !== local.head) problems.push('HEAD moved while the gate was reading it');
   if (problems.length) refuse(problems);
   const access = Object.freeze({purpose, root: repository, now: clock, head: local.head,

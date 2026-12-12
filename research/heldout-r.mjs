@@ -10,16 +10,17 @@
 // the one function that also opens the HELDOUT_R range of research/dataset.mjs and research/fetch-candles.mjs):
 //   * the clock is at or after RUN_AFTER, an hour after the last candle of window 23 closes;
 //   * research/HOLDOUT_R.md says "Status: FROZEN" in its status line;
-//   * this module, every module the test runs and HOLDOUT_R.md itself are committed and unmodified.
-// `run` also refuses when an earlier run started (its marker or its record exists): one look only. A run that
-// starts and then fails writes its record with the label INVALID and the cause.
+//   * this module, every module the test runs and HOLDOUT_R.md itself are committed and unmodified;
+//   * no run has started: no output file exists, and no commit reachable from HEAD or origin/main touches one.
+// So `fetch`, like `run`, refuses once a run has started: one look only. A run that starts and then fails writes its
+// record with the label INVALID and the cause.
 //
 // The test reuses the exploration's own functions (research/study.mjs) with HELDOUT_PROTOCOL in place of the
 // protocol's windows: 24 windows of 28 days from 2025-10-01, all treated as confirmation windows, one nominee, so
 // k = 1 and the bar is 0.05. The label is "PASSED" exactly when the exploration's machinery would say "confirmed
 // and cost-robust" for this one nominee, and "FAILED" otherwise; HOLDOUT_R.md, "Pass rules", says why that is the
 // same rule. Data comes only from the HELDOUT_R range of research/dataset.mjs.
-import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {ASSETS, MINUTE, DAY} from './windows.mjs';
@@ -149,10 +150,7 @@ export async function fetchCommand({root, now, log = console.error, ...options} 
 
 export async function runCommand({root, now, workers = 4, log = console.error} = {}) {
   const access = openHeldout({purpose: 'run', root, now});
-  root = access.root; now = access.now;
-  for (const path of Object.values(OUT))
-    if (existsSync(join(root, path)))
-      throw new Error(`run refused: ${path} exists, so the test has already started once; it is never run again`);
+  root = access.root; now = access.now;           // openHeldout has refused if any output file exists or is on record
   // The record's times follow the given clock (now, then the time elapsed since), so a test's record is dated by it.
   const began = Date.now(), clock = () => now + (Date.now() - began);
   const dir = join(root, DATA_DIR), rulesBytes = readFileSync(join(root, RULES_FILE));

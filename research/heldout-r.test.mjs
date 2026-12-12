@@ -16,7 +16,7 @@ import {fileURLToPath} from 'node:url';
 import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, publicManifest, rangeMonths, readManifest,
   readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
-import {REFERENCE_ENGINE, localGates, mainGates, openHeldout} from './heldout-gate.mjs';
+import {REFERENCE_ENGINE, localGates, mainGates, openHeldout, runOnceGates} from './heldout-gate.mjs';
 import {REFERENCE_ENGINE as STUDY_REFERENCE_ENGINE} from './study.mjs';
 import {protocolWindows, MINUTE, DAY} from './windows.mjs';
 import {syntheticMarket} from './synthetic.mjs';
@@ -338,6 +338,8 @@ test('a change git does not show is refused: assume-unchanged, skip-worktree, an
     assert.throws(() => openHeldout({purpose: 'fetch', root, now}), differs);
   }
   assert.deepEqual(localGates({flagged: [], differsFromHead: [], engineSha256: REFERENCE_ENGINE.sha256}), []);
+  assert.deepEqual(runOnceGates({startedFiles: [], startedCommits: []}), []);
+  assert.equal(runOnceGates({startedFiles: [OUT.started], startedCommits: ['a'.repeat(40)]}).length, 2);
 });
 
 test('engine.js is pinned to the engine at commit 6f6b693, and research/PROTOCOL.md is gated and hashed', async t => {
@@ -367,6 +369,43 @@ test('engine.js is pinned to the engine at commit 6f6b693, and research/PROTOCOL
     const protocol = record.code.modules.find(m => m.file === 'research/PROTOCOL.md');
     assert.equal(protocol.sha256, createHash('sha256').update(readFileSync(join(ROOT, 'research/PROTOCOL.md'))).digest('hex'));
   }
+});
+
+test('one look only, in any clone: a run on record refuses fetch and run, and fetch refuses once a run has started', async t => {
+  const now = RUN_AFTER + DAY, date = '2027-01-01T00:00:00Z';
+  const {root, base, origin, git} = fixtureRepo(t), stub = await stubExchange(t);
+  const fetchHere = where => fetchCommand({root: where, now, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0});
+  await runCommand({root, now, workers: 0, log: quiet});              // no store: INVALID, but the run has started
+  // The files in the working tree: the fetch refuses too, before any request.
+  await assert.rejects(fetchHere(root), /fetch refused: a run has started: research\/results\/holdout-r\.json, .* exists/);
+  // Committed, pushed, then deleted and the deletion committed: the history still refuses both.
+  git('add', '--', ...Object.values(OUT));
+  git('commit', '--quiet', '-m', 'the record');
+  git('rm', '--quiet', '--', ...Object.values(OUT));
+  git('commit', '--quiet', '-m', 'the record removed');
+  git('push', '--quiet', 'origin', 'main');
+  assert.deepEqual(outputs(root), []);
+  const onRecord = /a run has started: commits reachable from HEAD or origin\/main touch research\/results\/holdout-r\.json or research\/HOLDOUT_R_RESULTS\.md or research\/results\/holdout-r\.started\.json \([0-9a-f]{12}, [0-9a-f]{12}\)/;
+  assert.throws(() => openHeldout({purpose: 'fetch', root, now}), onRecord);
+  await assert.rejects(runCommand({root, now, workers: 0, log: quiet}), onRecord);
+  // A fresh clone checked out at the commit before the record: its own history is clean, origin/main's is not.
+  const clone = join(base, 'clone');
+  gitAt(base, date, 'clone', '--quiet', origin, clone);
+  gitAt(clone, date, 'checkout', '--quiet', '--detach', 'HEAD~2');
+  assert.deepEqual(outputs(clone), []);
+  await assert.rejects(runCommand({root: clone, now, workers: 0, log: quiet}), /run refused: a run has started: commits reachable from HEAD or origin\/main/);
+  await assert.rejects(fetchHere(clone), /fetch refused: a run has started: commits reachable from HEAD or origin\/main/);
+  assert.equal(stub.requests.length, 0);
+  // The started marker alone, once on record, is enough.
+  const other = fixtureRepo(t);
+  mkdirSync(join(other.root, 'research/results'), {recursive: true});
+  writeFileSync(join(other.root, OUT.started), '{}\n');
+  other.git('add', OUT.started);
+  other.git('commit', '--quiet', '-m', 'a marker');
+  other.git('rm', '--quiet', OUT.started);
+  other.git('commit', '--quiet', '-m', 'the marker removed');
+  other.git('push', '--quiet', 'origin', 'main');
+  assert.throws(() => openHeldout({purpose: 'fetch', root: other.root, now}), /a run has started: commits reachable from HEAD or origin\/main/);
 });
 
 test('one gate for both: the commands refuse with exactly what openHeldout refuses with', async t => {
