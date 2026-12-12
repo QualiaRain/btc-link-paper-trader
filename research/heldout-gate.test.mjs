@@ -1,8 +1,9 @@
 // More tests of the held-out gate (research/heldout-gate.mjs) and the commands of research/heldout-r.mjs, added
 // after a review: the freeze commit ties the code to the rules, a test access cannot use this checkout, results on
 // any branch stop a second run, an answer dated before notBefore is refused, a core.autocrlf clone passes, a
-// symlinked parent is followed, `git clean` does not reopen the gate, and a test access cannot use a linked worktree
-// of this checkout (which shares its refs). Hermetic like research/heldout-r.test.mjs:
+// symlinked parent is followed, `git clean` does not reopen the gate, a test access cannot use a linked worktree
+// of this checkout (which shares its refs), and MODULES is the import graph of research/heldout-r.mjs plus the two
+// rules files. Hermetic like research/heldout-r.test.mjs:
 // synthetic data only, temporary git repositories with a bare local "origin", a clock the test gives, a stub
 // exchange on a loopback port, and a guard that refuses and records any other host. The helpers below are copies of
 // that file's (it is not changed).
@@ -298,7 +299,22 @@ test('a test access cannot use a linked worktree of this checkout kept outside i
   assert.deepEqual(testAccessGates({test: false, repository: wt, realRoot: root, commonDir: '/a/.git', realCommonDir: '/a/.git'}), []);
 });
 
-test('last: no test in this file reached a host other than loopback, and nothing in this checkout changed', () => {
+test('MODULES is the import graph of research/heldout-r.mjs, plus research/PROTOCOL.md and research/HOLDOUT_R.md', () => {
+  // As research/study.test.mjs checks the study's list: every .js or .mjs file that research/heldout-r.mjs reaches
+  // through a relative `from '...'`, `import('...')` or `new URL('...')`, directly or not. The fixture copies above
+  // catch a missing static import only; a file reached only by a dynamic import or a worker URL would get past them,
+  // and then the gate would not check it and the run record would not hash it. This test fails until MODULES names it.
+  const imported = new Set(['research/heldout-r.mjs']);
+  for (const file of imported) {
+    const text = readFileSync(join(ROOT, file), 'utf8');
+    for (const [, specifier] of text.matchAll(/(?:from\s+|import\(|new URL\()'(\.{1,2}\/[^']+\.m?js)'/g)) imported.add(join(dirname(file), specifier));
+  }
+  assert.equal(new Set(MODULES).size, MODULES.length, 'no file is listed twice');
+  assert.deepEqual([...MODULES].sort(), [...imported, 'research/PROTOCOL.md', RULES_FILE].sort(),
+    'every file research/heldout-r.mjs imports, directly or not, and the two rules files are in MODULES, and nothing else');
+});
+
+test('last:no test in this file reached a host other than loopback, and nothing in this checkout changed', () => {
   assert.deepEqual(contacted, []);
   assert.deepEqual(Object.values(OUT).map(path => existsSync(join(ROOT, path))), OUTPUTS_AT_START);
   assert.equal(existsSync(join(ROOT, DATA_DIR)), STORE_AT_START);
