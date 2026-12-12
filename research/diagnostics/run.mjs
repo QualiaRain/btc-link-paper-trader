@@ -2,6 +2,8 @@
 //
 //   node research/diagnostics/run.mjs [--data .research-data] [--out research/results/diagnostics.json]
 //     [--report research/DIAGNOSTICS.md] [--cross-venue research/results/cross-venue.json]
+//   --out, --report and --cross-venue are read against the repository root when relative and used as given when
+//   absolute; --data is read against the current directory, as research/dataset.mjs reads it.
 //
 // What this is: reruns of one setting on exploration data that was already seen, after the study's one look at the
 // confirmation windows. They describe how the recorded number depends on the fill model, on the decision grid and
@@ -9,14 +11,15 @@
 //
 // It reads the candle store and never fetches: like the study, it refuses a store that is not the complete
 // exchange store (research/dataset.mjs storeCompleteness and receiptsFromExchange), and it has no option to run on
-// anything else. Before any diagnostic it reruns the nominee with research/fastsim.mjs and requires the committed
-// per-window returns (design and confirmation, default, feeBps 10 and feeBps 40) and fills to come back exactly.
+// anything else. Before any diagnostic it reruns the nominee with research/fastsim.mjs and requires what the record
+// keeps to come back exactly: for design windows the default return r and fills (the record keeps no more there);
+// for confirmation windows r, fills, the buy-and-hold return b, and the returns at feeBps 10 and feeBps 40.
 // Protocol-mechanics reruns (other fees, the unreversed rule, zero-volume rows as missing) use research/fastsim.mjs
 // itself; the rest use research/diagnostics/variant-sim.mjs and research/diagnostics/repricer.mjs. It writes
 // diagnostics.json and renders DIAGNOSTICS.md (research/diagnostics/render.mjs); a cross-venue result
 // (research/diagnostics/cross-venue.mjs) is included when one exists for the same trade set.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {MINUTE, ASSETS, protocolWindows, prepareWindow, assertSeries} from '../windows.mjs';
 import {simulate} from '../fastsim.mjs';
@@ -116,7 +119,7 @@ export async function runDiagnostics(options = {}) {
   const store = checkStore(data);
   const market = loadMarket(data), candles = loadCandles(data, market);
   const manifestSha256 = sha256Hex(readFileSync(manifestPath(data)));
-  const record = JSON.parse(readFileSync(join(REPOSITORY, recordPath), 'utf8'));
+  const record = JSON.parse(readFileSync(resolve(REPOSITORY, recordPath), 'utf8'));
   const nominee = record.nominees.find(n => n.id === NOMINEE);
   if (!nominee) throw new Error(`${recordPath} has no nominee ${NOMINEE}`);
   const R = familySettings('R').find(s => s.id === NOMINEE), P = familySettings('P').find(s => s.id === UNREVERSED);
@@ -396,13 +399,13 @@ export async function runDiagnostics(options = {}) {
   const json = JSON.stringify(results, (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? null : value), 1) + '\n';
   const parsed = JSON.parse(json);
   let cross = null;
-  if (crossVenue && existsSync(join(REPOSITORY, crossVenue))) {
-    const candidate = JSON.parse(readFileSync(join(REPOSITORY, crossVenue), 'utf8'));
+  if (crossVenue && existsSync(resolve(REPOSITORY, crossVenue))) {
+    const candidate = JSON.parse(readFileSync(resolve(REPOSITORY, crossVenue), 'utf8'));
     cross = crossVenueMatches(parsed, candidate) ? candidate : null;
   }
   const markdown = renderDiagnostics(parsed, cross);
-  if (out) writeFileSync(join(REPOSITORY, out), json);
-  if (report) writeFileSync(join(REPOSITORY, report), markdown);
+  if (out) writeFileSync(resolve(REPOSITORY, out), json);
+  if (report) writeFileSync(resolve(REPOSITORY, report), markdown);
   return {results: parsed, markdown, crossVenueIncluded: cross !== null};
 }
 
