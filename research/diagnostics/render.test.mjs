@@ -4,11 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {renderDiagnostics, renderCommitted, crossVenueMatches, SECTIONS, TITLE} from './render.mjs';
+import {stressCheckMatches} from './stress-crosscheck.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const REPORT = read('../DIAGNOSTICS.md');
 const DIAG = JSON.parse(read('../results/diagnostics.json'));
 const CROSS = JSON.parse(read('../results/cross-venue.json'));
+const STRESS = JSON.parse(read('../results/stress-crosscheck.json'));
 // The text of each "## " section, by heading.
 const sections = text => {
   const out = new Map();
@@ -22,6 +24,8 @@ const sections = text => {
 test('the committed DIAGNOSTICS.md is what the committed records render to', () => {
   assert.equal(renderCommitted(), REPORT);
   assert.ok(crossVenueMatches(DIAG, CROSS), 'the committed cross-venue record belongs to the committed trade set');
+  assert.ok(stressCheckMatches(DIAG, STRESS), 'the committed comparison with PR #18 still matches the committed numbers');
+  assert.equal(renderDiagnostics(DIAG, CROSS, STRESS), REPORT);
 });
 
 test('the report opens with what it is, then the reproduction, the summary and the held-out proposal, in that order', () => {
@@ -80,7 +84,12 @@ test('the held-out section is an agent proposal that states the decision without
   const held = sections(REPORT).get('What this means for the held-out test (agent proposal)');
   assert.match(held, /^\*Agent proposal\. It is not decided here; J decides\./);
   assert.match(held, /\*\*Stop the line\.\*\*/);
-  assert.match(held, /\*\*Run PR 15 with amendments fixed before the freeze\.\*\*/);
+  // The original assertion named the second course after the pull request alone:
+  // assert.match(held, /\*\*Run PR 15 with amendments fixed before the freeze\.\*\*/);
+  // The section now names the draft by its file and pull request first, then calls it "the draft".
+  assert.match(held, /Its held-out test is drafted as `research\/HOLDOUT_R\.md` in PR #15\./);
+  assert.match(held, /\*\*Run the draft with amendments fixed before the freeze\.\*\*/);
+  assert.doesNotMatch(held, /PR 15\b/);
   assert.doesNotMatch(held, /\b(we|I) (recommend|propose that J|suggest that J)\b/i);
   assert.doesNotMatch(held, /\bshould\b/i);
 });
@@ -145,4 +154,54 @@ test('the cost heading is three-way: both wide rows down, both up, or mixed', ()
   copy.halfSpread.at(-1).confirmation.mean = 0.1;
   const summary = sections(renderDiagnostics(copy, null)).get('Summary');
   assert.ok(summary.includes('**Survives the default costs. Above zero at a 60 bps half-spread only, not at 90 bps per fill.**'));
+});
+
+test('the held-out section points to PR #18 as a pull request, true before and after it merges', () => {
+  const held = sections(REPORT).get('What this means for the held-out test (agent proposal)');
+  assert.match(held, /PR #18, if merged, carries a fuller proposal of amendments to fix before the freeze, in `research\/HOLDOUT_R_AMENDMENTS_PROPOSED\.md`\. It also lists a third course: freeze the draft as written \(Self-reported: that file at commit 5b02ea1\)\./);
+  // The comparison with PR #18's stress output: every number read from the committed record, graded Measured.
+  const line = held.split('\n').find(l => l.startsWith('PR #18 also carries a second stress implementation'));
+  assert.ok(line, 'the stress line is there');
+  const differ = STRESS.pairs.filter(x => !x.same);
+  assert.equal(STRESS.compared, STRESS.pairs.length);
+  assert.equal(STRESS.same, STRESS.pairs.length - differ.length);
+  assert.equal(STRESS.largestDifference, Math.max(0, ...differ.map(x => Math.abs(x.theirs - x.ours))));
+  assert.ok(line.includes(`On ${STRESS.date} its committed output at commit ${STRESS.source.commit.slice(0, 7)} was compared with this record, figure by figure (Measured: \`research/results/stress-crosscheck.json\``));
+  assert.ok(line.includes(`Of the ${STRESS.compared} figures both compute for the confirmation windows, ${STRESS.same} are equal bit for bit.`));
+  assert.deepEqual(differ.map(x => x.name), ['fixedFeeBreakEvenBps', 'episodes.deep.shareOfNet']);
+  assert.ok(line.includes(`The other two differ by at most ${STRESS.largestDifference.toExponential(1)}, each in its own unit: the fee per fill at which the mean reaches zero and the deep episodes' share of the net.`));
+  assert.ok(STRESS.source.rerunEqualsFile === true && line.includes('Rerun at that commit, its script gave that output byte for byte.'));
+  // Without the record, or once diagnostics.json no longer gives the record's numbers, the line says no comparison is included.
+  const stale = JSON.parse(JSON.stringify(DIAG));
+  stale.latency.delay1Close.confirmation.mean += 1e-9;
+  for (const [d, s] of [[DIAG, null], [stale, STRESS]]) {
+    const other = sections(renderDiagnostics(d, CROSS, s)).get('What this means for the held-out test (agent proposal)');
+    assert.match(other, /PR #18 also carries a second stress implementation: `research\/fastsim-stress\.mjs`, run by `research\/heldout-r-stress-values\.mjs`\. No comparison of it with this record is included here\./);
+    assert.doesNotMatch(other, /bit for bit/);
+  }
+});
+
+test('the trade-sum check is stated per set: confirmation windows, then all windows', () => {
+  const checks = DIAG.trades.checks, sum = xs => xs.reduce((a, b) => a + b, 0);
+  const sets = ['confirmation', 'design'];
+  // Recomputed from the committed record: the largest |sum of a window's trade P&L - its return|, per set.
+  const gap = set => Math.max(0, ...DIAG.baseline.default[set].perWindow.filter(w => w.r !== null).map(w =>
+    Math.abs(sum(DIAG.trades.list[set].filter(t => t.window === w.index).map(t => t.pnlPct)) - w.r)));
+  for (const set of sets) assert.equal(checks.tradeSumVsReturnMaxDiff[set], gap(set), set);
+  assert.equal(checks.tradeSumVsReturnMaxDiff.allWindows, Math.max(gap('confirmation'), gap('design')));
+  const conf = DIAG.baseline.default.confirmation;
+  assert.equal(checks.confirmationNetPerWindowVsMean, DIAG.trades.confirmation.summary.netPct / conf.n - conf.mean);
+  const text = sections(REPORT).get('9. Trades: assets and concentration');
+  assert.ok(text.includes(`A window's trades add up to its return: the largest difference is ` +
+    `${checks.tradeSumVsReturnMaxDiff.confirmation.toExponential(1)} over the confirmation windows and ` +
+    `${checks.tradeSumVsReturnMaxDiff.allWindows.toExponential(1)} over all windows. So the confirmation net divided by ` +
+    `its ${conf.n} windows is the mean (difference ${Math.abs(checks.confirmationNetPerWindowVsMean).toExponential(1)}).`));
+  assert.doesNotMatch(text, /largest rounding difference/);
+});
+
+test('without the two best windows: the gaps p is the headline, the joined-up p in brackets', () => {
+  const lo = DIAG.leaveOut.leaveTop2, summary = sections(REPORT).get('Summary');
+  assert.ok(summary.includes(`Without the two best windows (${lo.windows.join(', ')}) the mean is +${lo.mean.toFixed(3)}% ` +
+    `(p ${lo.p.toFixed(4)}, or ${lo.consecutive.p.toFixed(4)} with the other windows joined up; section 7).`));
+  assert.ok(lo.p.toFixed(4) === '0.0149' && lo.consecutive.p.toFixed(4) === '0.0160');
 });

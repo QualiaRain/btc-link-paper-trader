@@ -17,7 +17,8 @@
 // Protocol-mechanics reruns (other fees, the unreversed rule, zero-volume rows as missing) use research/fastsim.mjs
 // itself; the rest use research/diagnostics/variant-sim.mjs and research/diagnostics/repricer.mjs. It writes
 // diagnostics.json and renders DIAGNOSTICS.md (research/diagnostics/render.mjs); a cross-venue result
-// (research/diagnostics/cross-venue.mjs) is included when one exists for the same trade set.
+// (research/diagnostics/cross-venue.mjs) is included when one exists for the same trade set, and the comparison with
+// PR #18's stress output (research/diagnostics/stress-crosscheck.mjs) when it still matches the new numbers.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -32,6 +33,7 @@ import * as variant from './variant-sim.mjs';
 import {tradeGroups, reprice, breakEven} from './repricer.mjs';
 import {loadCandles} from './candles.mjs';
 import {renderDiagnostics, crossVenueMatches} from './render.mjs';
+import {OUT as STRESS_CHECK, stressCheckMatches} from './stress-crosscheck.mjs';
 
 export const FORMAT = 'paper-trail-diagnostics-v1';
 export const NOMINEE = 'R-h5-l10-b160-s0';
@@ -192,7 +194,9 @@ export async function runDiagnostics(options = {}) {
   const baseline = {default: both(committed(R, COSTS.default)), fee10: both(committed(R, COSTS.fee10)),
     fee40: both(committed(R, COSTS.fee40))};
   const logs = new Map(), trades = {design: [], confirmation: []};
-  let replayMaxDiff = 0, sumMaxDiff = 0;
+  // The largest |sum of a window's trade P&L - its return|, per set; the record keeps each set and all windows.
+  let replayMaxDiff = 0;
+  const sumMaxDiff = {confirmation: 0, design: 0};
   for (const w of windows) {
     const p = prepared[w.index];
     if (!p.valid) continue;
@@ -214,7 +218,7 @@ export async function runDiagnostics(options = {}) {
         rows: {signal: [past, row], entry: entryRow, exit: exitRow}});
     });
     const net = sum(trades[w.set].filter(t => t.window === w.index).map(t => t.pnlPct));
-    sumMaxDiff = Math.max(sumMaxDiff, Math.abs(net - plain.returnPct));
+    sumMaxDiff[w.set] = Math.max(sumMaxDiff[w.set], Math.abs(net - plain.returnPct));
   }
   log('baseline and trade log done');
 
@@ -403,7 +407,11 @@ export async function runDiagnostics(options = {}) {
     phases: {byPhase: phases, average: phaseAverage},
     leaveOut,
     zeroVolume,
-    trades: {...tradesOut, checks: {repricedReplayMaxDiff: replayMaxDiff, tradeSumVsReturnMaxDiff: sumMaxDiff},
+    trades: {...tradesOut, checks: {repricedReplayMaxDiff: replayMaxDiff,
+      tradeSumVsReturnMaxDiff: {...sumMaxDiff, allWindows: Math.max(sumMaxDiff.confirmation, sumMaxDiff.design)},
+      // The confirmation net over its valid windows, less the recorded mean.
+      confirmationNetPerWindowVsMean: tradesOut.confirmation.summary.netPct / baseline.default.confirmation.n -
+        baseline.default.confirmation.mean},
       confirmationTradeSetSha256: tradeSetSha256, list: trades},
   };
   const json = JSON.stringify(results, (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? null : value), 1) + '\n';
@@ -413,10 +421,14 @@ export async function runDiagnostics(options = {}) {
     const candidate = JSON.parse(readFileSync(resolve(REPOSITORY, crossVenue), 'utf8'));
     cross = crossVenueMatches(parsed, candidate) ? candidate : null;
   }
-  const markdown = renderDiagnostics(parsed, cross);
+  // The comparison with PR #18's stress output is included only while it still matches these numbers.
+  const stressPath = resolve(REPOSITORY, STRESS_CHECK);
+  const stressCandidate = existsSync(stressPath) ? JSON.parse(readFileSync(stressPath, 'utf8')) : null;
+  const stress = stressCheckMatches(parsed, stressCandidate) ? stressCandidate : null;
+  const markdown = renderDiagnostics(parsed, cross, stress);
   if (out) writeFileSync(resolve(REPOSITORY, out), json);
   if (report) writeFileSync(resolve(REPOSITORY, report), markdown);
-  return {results: parsed, markdown, crossVenueIncluded: cross !== null};
+  return {results: parsed, markdown, crossVenueIncluded: cross !== null, stressCheckIncluded: stress !== null};
 }
 
 function parseArgs(argv) {

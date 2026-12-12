@@ -123,7 +123,7 @@
   "modules": [
    {
     "file": "research/diagnostics/run.mjs",
-    "sha256": "54b0f7e6edf17ea890b8fd373e7a20de673b3da43808d7835221f1099a5863bf"
+    "sha256": "24b2e0dbe0d91ac21f1e77419bca82a7a8c2bee5ca4ef305bfc7905eb56e434b"
    },
    {
     "file": "research/windows.mjs",
@@ -163,7 +163,11 @@
    },
    {
     "file": "research/diagnostics/render.mjs",
-    "sha256": "6384efa07ff5867602735312f2d6dee7345a48d3b822c0a5f873c47e2a6d57b1"
+    "sha256": "e105d1eabd1d93a74b5f32b88c3a535d8d77d27376809b5c441cf2f08ad837be"
+   },
+   {
+    "file": "research/diagnostics/stress-crosscheck.mjs",
+    "sha256": "fde275e7d31d1c7a361a1ea2e569cdbe3ee3beae83a34e077285f9d530ec616b"
    },
    {
     "file": "report-card.js",
@@ -22718,7 +22722,12 @@
   },
   "checks": {
    "repricedReplayMaxDiff": 0,
-   "tradeSumVsReturnMaxDiff": 4.618527782440651e-14
+   "tradeSumVsReturnMaxDiff": {
+    "confirmation": 1.9095836023552692e-14,
+    "design": 4.618527782440651e-14,
+    "allWindows": 4.618527782440651e-14
+   },
+   "confirmationNetPerWindowVsMean": -3.3306690738754696e-16
   },
   "confirmationTradeSetSha256": "185a370dda1a321cdf0a3e655c9c6937cf4b47439f42fc9f4366467e18088c72",
   "list": {
