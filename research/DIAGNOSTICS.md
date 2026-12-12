@@ -279,16 +279,16 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 
 - Candle store manifest SHA-256: `e8ee32c324ea78b5b8eeb1a5be28f8630d0b36127d044bb5b422249de5101576`; rows: BTC 3,022,560, LINK 3,022,560; candles from the one starting 2020-01-01T00:00:00.000Z to the one starting 2025-09-29T23:59:00.000Z (each stamped with its close, one minute later). Nothing at or after 2025-09-30T00:00Z starts a candle here.
 - Record read: `research/results/exploration.json`, made at commit 0a2a09f53502fd81a65c181783678ccf219d1dc2.
-- `research/diagnostics/run.mjs`: `104e808f9c561913a964b8158013ca4e3382277c0af1c31cb6872fd0908b0a51`
-- `research/diagnostics/variant-sim.mjs`: `1412a2005a8fc2db26f63bfb34c50acdca84b90aff9529f3a14ef6c90e2ecca3`
-- `research/diagnostics/repricer.mjs`: `2e494fd03cf854cd688a56c1b7ddad5de89dc3c166ae01e961551821a572a751`
-- `research/diagnostics/candles.mjs`: `f640f2aa9d173b300c08fc6810851ef9ea81e292f75df565ef10ee7d27b6608c`
-- `research/diagnostics/render.mjs`: `6384efa07ff5867602735312f2d6dee7345a48d3b822c0a5f873c47e2a6d57b1`
-- `research/fastsim.mjs`: `b1bdb9d6f21c52d83036354511b1b51758466b98714cea7cb1a08794bc440e5e`
+- `research/diagnostics/run.mjs`: `54b0f7e6edf17ea890b8fd373e7a20de673b3da43808d7835221f1099a5863bf`
 - `research/windows.mjs`: `bc18d1386b67faa4214450837766f9b1cda669fbe17705b3f8563b4615aeeca8`
+- `research/fastsim.mjs`: `b1bdb9d6f21c52d83036354511b1b51758466b98714cea7cb1a08794bc440e5e`
 - `research/stats.mjs`: `1efd57e66c28f4f30fb365b947c79388497fe4aa187998310f815139a3d46ead`
 - `research/dataset.mjs`: `a662e4c80b775554b371eb189dc3425714ab673fffb535bcdba78a69e2a236dd`
 - `research/settings.mjs`: `0933a34edb760dd2af1a906aacb04d3f98421b69c70e596f0d23f8a2b671350f`
 - `research/report.mjs`: `12f96e8d1b2a602e8f9ee6a758342798f744b02d6611769b333f7be13d64bddc`
+- `research/diagnostics/variant-sim.mjs`: `1412a2005a8fc2db26f63bfb34c50acdca84b90aff9529f3a14ef6c90e2ecca3`
+- `research/diagnostics/repricer.mjs`: `2e494fd03cf854cd688a56c1b7ddad5de89dc3c166ae01e961551821a572a751`
+- `research/diagnostics/candles.mjs`: `f640f2aa9d173b300c08fc6810851ef9ea81e292f75df565ef10ee7d27b6608c`
+- `research/diagnostics/render.mjs`: `6384efa07ff5867602735312f2d6dee7345a48d3b822c0a5f873c47e2a6d57b1`
 - `report-card.js`: `f62c313bbf27059875a2921f046706dda7700de226129efa9ca7e692ae36c3d7`
 - `research/diagnostics/cross-venue.mjs`: `faa8d185d738d7084fafb64997b1f34760bebc374b6c7378cab45c6885749a51`

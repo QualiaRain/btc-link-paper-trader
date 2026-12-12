@@ -19,7 +19,7 @@
 // diagnostics.json and renders DIAGNOSTICS.md (research/diagnostics/render.mjs); a cross-venue result
 // (research/diagnostics/cross-venue.mjs) is included when one exists for the same trade set.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {MINUTE, ASSETS, protocolWindows, prepareWindow, assertSeries} from '../windows.mjs';
 import {simulate} from '../fastsim.mjs';
@@ -40,11 +40,21 @@ const REPOSITORY = fileURLToPath(new URL('../..', import.meta.url));
 export const DEFAULTS = Object.freeze({data: DEFAULT_DIR, out: 'research/results/diagnostics.json',
   report: 'research/DIAGNOSTICS.md', crossVenue: 'research/results/cross-venue.json',
   record: 'research/results/exploration.json'});
-// Every module that runs here, hashed into the output.
-export const MODULES = Object.freeze(['research/diagnostics/run.mjs', 'research/diagnostics/variant-sim.mjs',
-  'research/diagnostics/repricer.mjs', 'research/diagnostics/candles.mjs', 'research/diagnostics/render.mjs',
-  'research/fastsim.mjs', 'research/windows.mjs', 'research/stats.mjs', 'research/dataset.mjs', 'research/settings.mjs',
-  'research/report.mjs', 'report-card.js']);
+// Every module that runs here, hashed into the output: the import graph of this file, read from the source files'
+// relative imports (static `from '...'`, `import('...')` and `new URL('...')` of a .js or .mjs file). It is worked out,
+// not written out, so that it stays the true graph when a module it reaches starts importing another one (for
+// example research/dataset.mjs importing research/heldout-gate.mjs on the held-out branch).
+// research/diagnostics/modules.test.mjs checks it against its own scan of the same files.
+export function importGraph(entry, root = REPOSITORY) {
+  const seen = new Set([entry]);
+  for (const file of seen) {
+    const text = readFileSync(join(root, file), 'utf8');
+    for (const [, specifier] of text.matchAll(/(?:from\s+|import\(|new URL\()'(\.{1,2}\/[^']+\.m?js)'/g))
+      seen.add(join(dirname(file), specifier));
+  }
+  return [...seen];
+}
+export const MODULES = Object.freeze(importGraph('research/diagnostics/run.mjs'));
 // The sweeps. Half-spread at fills in bps (3 is the protocol's default); fee per fill in bps.
 export const HALF_SPREADS = Object.freeze([3, 5, 10, 15, 20, 25, 30, 35, 40, 50, 60]);
 export const PROTOCOL_FEES = Object.freeze([2, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
