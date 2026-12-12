@@ -1,6 +1,9 @@
 // Tests for the held-out test of R-h5-l10-b160-s0 (research/heldout-r.mjs, research/HOLDOUT_R.md). Hermetic:
 // synthetic data only; every command runs against a temporary git repository (with a bare "origin" beside it) and a
-// clock the test gives; every candle request goes to a stub exchange on a loopback port. A guard installed below
+// clock the test gives, except one test, "the commands refuse today, before any request or any file", which runs the
+// commands of this checkout with the real clock (Date.now()). That test expects the draft rules and a clock before
+// RUN_AFTER, so it fails once either changes; research/HOLDOUT_R_AMENDMENTS_PROPOSED.md (A6 d) proposes its
+// replacement at the freeze. Every candle request goes to a stub exchange on a loopback port. A guard installed below
 // refuses, and records, any request or socket to a host that is not loopback, and the last test checks that none
 // was attempted and that this checkout's output files are as they were.
 import test from 'node:test';
@@ -28,7 +31,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const utc = text => Date.parse(text);
 const tmp = t => { const dir = mkdtempSync(join(tmpdir(), 'heldout-r-')); t.after(() => rmSync(dir, {recursive: true, force: true})); return dir; };
 const quiet = () => {};
-// "Today" for these tests: the clock is always given, never read.
+// "Today" for these tests. Every test gives its clock, except the one named in the header, which reads Date.now().
 const TODAY = utc('2026-12-12T00:00:00Z');
 
 // ---------------------------------------------------------------------------------------------------------------

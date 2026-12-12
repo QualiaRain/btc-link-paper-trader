@@ -143,6 +143,14 @@ b. **Procedure step 4 lists only some refusals.** The code now also refuses: cod
    `refs/heldout/started`; and an exchange answer dated before notBefore, or a store with a receipt received before
    it (notBefore is the later of 2027-08-04 01:00 UTC and the freeze commit). Proposal: name these in step 4, so the
    frozen text says what the run will refuse (source: `research/heldout-gate.mjs`, header).
+   One limit to state there: the freeze commit is the newest commit that changed HOLDOUT_R.md. So any later edit
+   to HOLDOUT_R.md, even a typo fix, moves the freeze commit and makes the code at that edit the frozen code
+   (Measured: in the test "the code is tied to the freeze commit" in `research/heldout-gate.test.mjs`, a
+   stats.mjs change on main is refused, and after one more line is added to HOLDOUT_R.md the same code is allowed
+   and that commit becomes the freeze commit). The run record names the freeze
+   commit, so this can be audited. Proposal: either step 4 says that HOLDOUT_R.md is not edited after the freeze,
+   or the gate pins the freeze commit to the first commit whose status line says FROZEN and refuses any later change
+   to the file. Step 1 ("exactly as at the freeze commit") then means one fixed commit.
 c. **Commit and push the started marker at once.** Run-once rests on files and history. A run's files are untracked
    until someone commits them. A fresh clone does not hold the ref `refs/heldout/started`, and a run whose files sit
    only on an unpushed computer leaves no trace elsewhere. Proposal: step 4 says to commit
