@@ -1,7 +1,8 @@
 // More tests of the held-out gate (research/heldout-gate.mjs) and the commands of research/heldout-r.mjs, added
 // after a review: the freeze commit ties the code to the rules, a test access cannot use this checkout, results on
 // any branch stop a second run, an answer dated before notBefore is refused, a core.autocrlf clone passes, a
-// symlinked parent is followed, and `git clean` does not reopen the gate. Hermetic like research/heldout-r.test.mjs:
+// symlinked parent is followed, `git clean` does not reopen the gate, and a test access cannot use a linked worktree
+// of this checkout (which shares its refs). Hermetic like research/heldout-r.test.mjs:
 // synthetic data only, temporary git repositories with a bare local "origin", a clock the test gives, a stub
 // exchange on a loopback port, and a guard that refuses and records any other host. The helpers below are copies of
 // that file's (it is not changed).
@@ -267,6 +268,34 @@ test('git clean after a run does not reopen the gate: the run writes refs/heldou
   assert.equal(git('status', '--short'), '');
   assert.throws(() => openHeldout({purpose: 'run', root, now: NOW}), /run refused: a run has started: refs\/heldout\/started exists; the test is never run again/);
   assert.throws(() => openHeldout({purpose: 'fetch', root, now: NOW}), /fetch refused: a run has started: refs\/heldout\/started exists/);
+});
+
+test('a test access cannot use a linked worktree of this checkout kept outside it: refs/heldout/started is shared', async t => {
+  // A frozen, clean copy on main whose own modules are imported, so that the copy is "this checkout" for them, and a
+  // linked worktree of it in a directory beside it (outside the copy), as this repository's scratch worktrees are.
+  const {base, root, git} = fixtureRepo(t), wt = join(base, 'wt');
+  copyFileSync(join(ROOT, 'package.json'), join(root, 'package.json'));      // ES modules for engine.js; untracked
+  git('worktree', 'add', '--quiet', '--detach', wt);
+  copyFileSync(join(ROOT, 'package.json'), join(wt, 'package.json'));
+  const copy = await import(pathToFileURL(join(root, 'research/heldout-r.mjs')).href);
+  const gate = await import(pathToFileURL(join(root, 'research/heldout-gate.mjs')).href);
+  const shared = /^(fetch|run) refused: a test access \(a given root or clock\) cannot use .*, which shares this checkout's git directory \(.*\), so a run there would write this checkout's refs\/heldout\/started: give a root in a separate repository$/;
+  const only = error => shared.test(error.message);           // the one reason: everything else holds
+  await assert.rejects(copy.runCommand({root: wt, now: NOW, workers: 0, log: quiet}), only);
+  await assert.rejects(copy.fetchCommand({root: wt, now: NOW, log: quiet}), only);
+  assert.throws(() => gate.openHeldout({purpose: 'run', root: wt, now: NOW}), only);
+  assert.equal(refAt(root), false);
+  assert.equal(refAt(wt), false);
+  assert.deepEqual(outputs(wt), []);
+  // The other way round: the worktree's own modules, with the copy's main checkout as the test root.
+  const fromWt = await import(pathToFileURL(join(wt, 'research/heldout-gate.mjs')).href);
+  assert.throws(() => fromWt.openHeldout({purpose: 'run', root, now: NOW}), only);
+  // The main checkout still opens (here as another repository of this checkout's gate): nothing was written to it.
+  assert.equal(openHeldout({purpose: 'run', root, now: NOW}).test, true);
+  // The pure check.
+  assert.deepEqual(testAccessGates({test: true, repository: wt, realRoot: root, commonDir: '/a/.git', realCommonDir: '/b/.git'}), []);
+  assert.equal(testAccessGates({test: true, repository: wt, realRoot: root, commonDir: '/a/.git', realCommonDir: '/a/.git'}).length, 1);
+  assert.deepEqual(testAccessGates({test: false, repository: wt, realRoot: root, commonDir: '/a/.git', realCommonDir: '/a/.git'}), []);
 });
 
 test('last: no test in this file reached a host other than loopback, and nothing in this checkout changed', () => {

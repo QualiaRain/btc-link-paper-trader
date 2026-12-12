@@ -14,7 +14,9 @@
 //   5. no run has started: no output file of OUT exists in the working tree, the ref refs/heldout/started (which a
 //      run writes and `git clean` does not remove) does not exist, and no commit reachable from HEAD touches one;
 //      a shallow clone is refused, since its history stops early and cannot show a run committed and then deleted;
-//   6. a test access (a given root or clock) does not use a root inside this checkout;
+//   6. a test access (a given root or clock) does not use a root inside this checkout, nor a root that shares this
+//      checkout's git directory (`git rev-parse --git-common-dir`), such as a linked worktree of it kept elsewhere:
+//      refs live in that shared directory, so a test run there would write this checkout's refs/heldout/started;
 //   7. every file of MODULES at HEAD is the same as at the freeze commit, the newest commit reachable from HEAD that
 //      changed research/HOLDOUT_R.md (`git diff <freeze commit> HEAD`). Code changed on main after the freeze is
 //      refused: the run uses the code that was frozen with the rules;
@@ -33,7 +35,8 @@
 //
 // What this is not: a security boundary. `root` and `now` can be given from code, so that tests can run against a
 // temporary repository and a chosen clock. An access issued that way is marked `test`. It is refused for a root
-// inside this checkout (check 6), so a test cannot write this checkout's output files; the fetcher refuses any host
+// inside this checkout or sharing its git directory (check 6), so a test cannot write this checkout's output files or
+// its refs/heldout/started; the fetcher refuses any host
 // but a loopback one for it, and the library refuses any directory inside this checkout. The gate stops accidents,
 // such as a test, a slip or a script reaching the exchange early; it cannot stop someone set on looking early (a git
 // filter set up to hide a change, for example, also hides it from `git hash-object`).
@@ -131,11 +134,26 @@ export function freezeGates({freezeCommit, changedSinceFreeze = []}) {
 }
 
 // A test access (a given root or clock) on this checkout, or on a directory inside it, could write this checkout's
-// output files and so use up the one look.
-export function testAccessGates({test, repository, realRoot}) {
-  if (test && inside(repository, realRoot))
+// output files and so use up the one look. So could one on a root that shares this checkout's git directory (a
+// linked worktree of it, or this checkout as a worktree of that root), wherever it lies: refs, refs/heldout/started
+// among them, live in the shared directory. `commonDir` and `realCommonDir` are the real paths of the two git
+// common directories (null when unknown; then only the first check applies).
+export function testAccessGates({test, repository, realRoot, commonDir = null, realCommonDir = null}) {
+  if (!test) return [];
+  if (inside(repository, realRoot))
     return [`a test access (a given root or clock) cannot use ${repository}, which lies inside this checkout: give a root outside it`];
+  if (commonDir && realCommonDir && commonDir === realCommonDir)
+    return [`a test access (a given root or clock) cannot use ${repository}, which shares this checkout's git directory ` +
+      `(${commonDir}), so a run there would write this checkout's ${STARTED_REF}: give a root in a separate repository`];
   return [];
+}
+
+// The real path of the git common directory of `root` (where its refs live), or null when git cannot say.
+export function gitCommonDir(root) {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+    return out ? canonical(resolve(root, out)) : null;
+  } catch { return null; }
 }
 
 // HEAD against the fetched origin/main.
@@ -208,10 +226,11 @@ export function localFacts(root = REPOSITORY) {
   const facts = {rulesText: existsSync(at(RULES_FILE)) ? readFileSync(at(RULES_FILE), 'utf8') : '',
     uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], engineSha256: null,
     startedFiles: Object.values(OUT).filter(file => existsSync(at(file))), startedCommits: [], shallow: false, head: null,
-    freezeCommit: null, freezeTime: NaN, changedSinceFreeze: [], gitError: null};
+    commonDir: null, freezeCommit: null, freezeTime: NaN, changedSinceFreeze: [], gitError: null};
   try {
     const git = gitIn(root);
     facts.head = git('rev-parse', '--verify', 'HEAD^{commit}').trim();
+    facts.commonDir = gitCommonDir(root);
     try { git('rev-parse', '--verify', '--quiet', STARTED_REF); facts.startedFiles.push(STARTED_REF); } catch { /* none */ }
     const shallow = git('rev-parse', '--is-shallow-repository').trim();
     if (shallow !== 'true' && shallow !== 'false') throw new Error(`git rev-parse --is-shallow-repository said ${JSON.stringify(shallow)}`);
@@ -283,7 +302,8 @@ export function openHeldout({purpose, root, now} = {}) {
   const test = repository !== realRoot || now !== undefined;
   const local = localFacts(repository);
   const problems = [...gates({now: clock, rulesText: local.rulesText, uncommitted: local.uncommitted})];
-  problems.push(...testAccessGates({test, repository, realRoot}));
+  problems.push(...testAccessGates({test, repository, realRoot, commonDir: local.commonDir,
+    realCommonDir: test ? gitCommonDir(realRoot) : null}));
   if (local.gitError) problems.push(`git cannot read the repository (${local.gitError})`);
   problems.push(...localGates(local), ...runOnceGates(local));
   if (problems.length) refuse(problems);
