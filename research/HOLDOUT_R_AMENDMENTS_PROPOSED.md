@@ -1,0 +1,150 @@
+# Proposed changes to the held-out test of R-h5-l10-b160-s0 (not adopted)
+
+> **Status: a proposal by an agent. Not adopted. Nothing in this file is in force.** J decides whether to adopt any
+> item, change it, or stop this line of work (last section). Until J approves a change to `research/HOLDOUT_R.md`
+> before the freeze, the test runs exactly as that file says. Written 2026-12-12, adapted from an agent draft of the
+> same day. It changes no rule, window or decision.
+
+## How to read the numbers
+
+Every number below is from the exploration's confirmation windows 50 to 73 (data before 2025-09-30). They describe
+data already seen. None of them is evidence that the rule works.
+
+- **Measured:** computed by a script committed in this repository; the file is named beside the number.
+  `exploration.json` means `research/results/exploration.json` (written by `research/study.mjs`).
+  `amendment-values.json` means `research/results/holdout-r-amendment-values.json` (written by
+  `node research/heldout-r-amendment-values.mjs --data <exploration store> --write`). That script also reproduces
+  the recorded returns of all 24 windows exactly.
+- **Self-reported:** computed by agents' scratch scripts on 2026-12-12, each figure recomputed by a second agent.
+  Those scripts are not in this repository, so the figures cannot be checked from here. Reproduce one with a
+  committed script before relying on it.
+- **Inferred:** a reading of the numbers, not a computation.
+
+## Why change anything
+
+As drafted, the test asks one question: is the mean return per window above zero under the exploration's fill
+model? That model fills at the close of the minute that triggered the trade, with a 3 bps half-spread, a 2 bps fee,
+2 bps slippage and no delay. The exploration's result depends on that model (items below). So a PASSED as drafted
+would show that closes after sharp falls kept bouncing. It would not show that a trader could have filled at those
+closes (Inferred). These items would make the record say how much margin a result has. They are reruns on the same
+candles, so none of them can measure the real spread in a crash minute.
+
+## A1. A second tier on the label
+
+Keep the label rule of `research/HOLDOUT_R.md` as it is. Add a tier decided by the mean alone, with no further
+p-value:
+
+- **PASSED AND ROBUST TO FILL STRESS:** PASSED, and both checks below have a mean above 0.
+- **PASSED AT MODELED FILLS ONLY:** PASSED, and at least one check does not; the record names which.
+- **FAILED:** unchanged.
+
+**Check 1: one-minute delay plus a 20 bps half-spread.** Decide at a frame exactly as now. Trade at the next shared
+frame, at its close, with a 20 bps half-spread in place of 3. Exploration values of the parts:
+
+| Run on windows 50 to 73 | Mean per window | p | Grade |
+|---|--:|--:|---|
+| As recorded | +0.835% | 0.0050 | Measured, `exploration.json` |
+| One-minute delay (close of the next shared frame) | +0.776% | 0.0070 | Self-reported |
+| Fill at the next minute's open | +0.799% | 0.0061 | Self-reported |
+| Two-minute delay | +0.478% | 0.0466 | Self-reported |
+| Same trades, fills at a 20 bps half-spread | +0.418% | 0.050 | Self-reported |
+| Delay and 20 bps together | not computed by any script here | | |
+
+**Check 2: the phase average.** Rerun each valid window with the five-minute decision grid moved by 1, 2, 3 and 4
+minutes, and average the five returns per window. Measured, `amendment-values.json`:
+
+| Grid moved by | 0 min | 1 min | 2 min | 3 min | 4 min | Average of the five |
+|---|--:|--:|--:|--:|--:|--:|
+| Mean per window | +0.835% | +0.708% | +0.037% | +0.417% | +0.750% | +0.549% |
+| p | 0.0050 | 0.0234 | 0.452 | 0.143 | 0.0152 | 0.0306 |
+
+Only the grid the exploration happened to use clears the exploration's 0.01 bar. If the held-out result passes
+while the phase average is at or below zero, the pass rests on the grid's timing (Inferred).
+
+**Code it would need:** a delay option and a fill-price option in `research/fastsim.mjs`, off by default, with the
+default path unchanged and the exploration tests still passing; the phase loop in `research/heldout-r.mjs`. The
+engine has no delay, so check 1 would not be engine-checked. How much the tier lowers the chance of the top label
+is not computed here; `research/HOLDOUT_R_POWER.md` gives the chance for PASSED alone.
+
+## A2. Fixed-trade fee lines at 40 and 90 bps (reported only)
+
+The drafted "At 40 bps fees" line reruns the rule at feeBps 40, so the fee changes which trades are taken.
+Exploration: +0.249% per window, p 0.1219 (Measured, `exploration.json`). Under those mechanics, fees of 70 bps and
+more give no fills at all (Self-reported), so a 90 bps line of that kind would always read zero.
+
+Proposal: also report the default-cost trades held fixed and charged 40 and 90 bps per fill: mean, p and net
+dollars. Not part of any label. 90 bps is the Coinbase Advanced US entry taker fee in `README.md`.
+
+| Same trades, stressed | Exploration value | Grade |
+|---|---|---|
+| Fee per fill at which the mean reaches zero | about 36 bps | Self-reported |
+| 90 bps per fill | −1.28% per window | Self-reported |
+| Half-spread 3 / 10 / 20 / 30 / 40 bps | +0.835 / +0.663 / +0.418 / +0.174 / −0.068% (p 0.005 / 0.012 / 0.050 / 0.22 / 0.62) | Self-reported |
+| Half-spread = half the minute's high-low range, at least 3 bps | −0.914% (p 0.999) | Self-reported |
+
+## A3. Coinbase-premium reporting (reported only)
+
+Report the same trades repriced at a second venue's minute closes, and list the held-out days when Coinbase LINK-USD
+traded well above that venue. Exploration (Self-reported; Binance archive files checked against their published
+SHA-256, and Kraken trades; nothing at or after 2025-09-30):
+
+- Same 58 round trips at Binance closes: +0.661% per window, p 0.0168. At Kraken: +0.530%, p 0.0406.
+- Coinbase-only LINK premiums peaking at 7 to 15% on 2024-01-03, 2024-04-12 and 2025-02-03 drive part of the result.
+
+This item would fetch a second venue's held-out data. That widens what is fetched, so it needs its own gate, its own
+range and J's approval of the venue before the freeze.
+
+## A4. Episode count (reported only)
+
+Group buys into episodes (same asset, each buy within 60 minutes of the one before). Report the number of episodes,
+how many were positive, and the share of the net from falls deeper than 6%. A floor below which the record prints
+"too few episodes to read" is J's choice.
+
+| Exploration value | Grade |
+|---|---|
+| 116 fills (58 round trips); 7 windows with no fill | Measured, `exploration.json` and `amendment-values.json` |
+| 25 of 33 episodes positive | Self-reported |
+| Falls deeper than 6%: 11 episodes, 74% of the net | Self-reported |
+| Top 10 trades: 90% of the net | Self-reported |
+| Without the two best windows (64, 59): mean +0.499%, p 0.0160 (0.0149 if they keep their places as invalid windows do) | Measured, `amendment-values.json` |
+
+## A5. Window 13
+
+The bundled sample (`data/sample.json`, 2026-10-10 to 2026-10-11) lies in held-out window 13. `HOLDOUT_R.md` keeps
+window 13 in, on the reasoning that the sample played no part in choosing the setting. The earlier 14-window
+contract on branch `claude/inspiring-knuth-15bl7t` excluded the window that holds the sample. Options for J: keep
+it (as drafted); exclude it, which leaves one window fewer and the same 20-window minimum; or keep it and also report
+the result without it. No exploration value applies.
+
+## The alternative: stop this line
+
+J may decide that waiting until 2027-08-04 for one look is not worth it.
+
+For waiting:
+
+- On windows the search never touched: +0.835% per window, p 0.0050, against a 0.01 bar (Measured,
+  `exploration.json`).
+- It holds up under a one-minute delay: +0.776%, p 0.0070 (Self-reported). The same rule not reversed loses:
+  −0.217%, p 0.814 (Measured, `amendment-values.json`).
+- Equally violent up minutes, and random minutes in the same crash episodes, lose (Self-reported).
+- The test costs no money and one command.
+
+Against waiting:
+
+- The fill margin is thin: the same trades break even near 36 bps per fill, and lose 1.28% per window at 90 bps;
+  with a range-linked half-spread they lose 0.914% (all Self-reported).
+- It is fragile: with the grid moved by 2 minutes the mean is +0.037%, p 0.452, and without its two best windows
+  p is 0.0160 (Measured, `amendment-values.json`).
+- Part of it is a Coinbase-only premium: +0.661% at Binance, +0.530% at Kraken (Self-reported).
+- Buying any drop of the same size earns about half as much, p 0.12, which cannot be told apart from this rule
+  (Self-reported).
+- If the true gain is half the exploration's, 24 windows pass 32.9% (normal model) or 31.9% (resampled) of the time
+  (Measured, `research/HOLDOUT_R_POWER.md`). A FAILED would then not tell "no gain" from "a gain too small to see"
+  (Inferred).
+
+The choices, all J's:
+
+1. Freeze `research/HOLDOUT_R.md` as drafted.
+2. Freeze it with some of A1 to A5, written into it before the freeze.
+3. Stop the line: do not freeze, record the decision in `research/HOLDOUT_R.md`, and do no further agent work on
+   this setting unless J asks.
