@@ -13,7 +13,9 @@
 //   * this module, every module the test runs and HOLDOUT_R.md itself are committed and unmodified;
 //   * no run has started: no output file exists, and no commit reachable from HEAD or origin/main touches one.
 // So `fetch`, like `run`, refuses once a run has started: one look only. A run that starts and then fails writes its
-// record with the label INVALID and the cause.
+// record with the label INVALID and the cause. Every receipt in the store must be received at or after the access's
+// notBefore (the later of RUN_AFTER and the freeze commit): the fetcher will not reuse a month that breaks this, and a
+// run that finds one is INVALID.
 //
 // The test reuses the exploration's own functions (research/study.mjs) with HELDOUT_PROTOCOL in place of the
 // protocol's windows: 24 windows of 28 days from 2025-10-01, all treated as confirmation windows, one nominee, so
@@ -24,8 +26,8 @@ import {mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {ASSETS, MINUTE, DAY} from './windows.mjs';
-import {HELDOUT_R, loadSeries, publicManifest, receiptsFromExchange, receiptsSummary, sha256Hex, storeCompleteness,
-  SOURCE} from './dataset.mjs';
+import {HELDOUT_R, earlyReceipts, loadSeries, publicManifest, receiptsFromExchange, receiptsSummary, sha256Hex,
+  storeCompleteness, SOURCE} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
 import {MODULES, OUT, RULES_FILE, RUN_AFTER, openHeldout} from './heldout-gate.mjs';
 import {familySettings} from './settings.mjs';
@@ -134,12 +136,12 @@ function write(root, path, text) {
 // ---------------------------------------------------------------------------------------------------------------
 // Commands
 //
-// `root` (the repository), `now` (the clock) and the fetcher's `baseUrl`, `fetchImpl`, `pauseMs` and `backoffMs` exist
+// `root` (the repository), `now` (the clock) and the fetcher's `baseUrl`, `fetchImpl`, `pauseMs`, `backoffMs` and `clock` exist
 // for the tests, which run both commands against a temporary repository and a loopback stub exchange. The command
 // line passes none of them: the real repository, the real clock and the exchange. An access opened with a given
 // root or clock fetches from a loopback host only (research/heldout-gate.mjs).
 
-const FETCH_OPTIONS = ['baseUrl', 'fetchImpl', 'pauseMs', 'backoffMs'];
+const FETCH_OPTIONS = ['baseUrl', 'fetchImpl', 'pauseMs', 'backoffMs', 'clock'];
 
 export async function fetchCommand({root, now, log = console.error, ...options} = {}) {
   const unknown = Object.keys(options).filter(key => !FETCH_OPTIONS.includes(key));
@@ -155,12 +157,17 @@ export async function runCommand({root, now, workers = 4, log = console.error} =
   const began = Date.now(), clock = () => now + (Date.now() - began);
   const dir = join(root, DATA_DIR), rulesBytes = readFileSync(join(root, RULES_FILE));
   const commit = access.head;
-  const base = {format: FORMAT, startedAt: new Date(now).toISOString(), rules: {file: RULES_FILE, sha256: sha256Hex(rulesBytes)},
+  const base = {format: FORMAT, startedAt: new Date(now).toISOString(), receiptsNotBefore: new Date(access.notBefore).toISOString(),
+    rules: {file: RULES_FILE, sha256: sha256Hex(rulesBytes), freezeCommitTime: iso(access.freezeTime)},
     code: {commit, node: process.version,
       modules: MODULES.map(file => ({file, sha256: sha256Hex(readFileSync(join(root, file)))}))}};
   write(root, OUT.started, JSON.stringify(base, null, 2) + '\n');
   let record;
   try {
+    const early = earlyReceipts(dir, HELDOUT_R, access.notBefore, access);
+    if (early.length)
+      throw new Error(`receipts received before ${iso(access.notBefore)} (the later of RUN_AFTER and the freeze commit): ` +
+        `${early.map(e => `${e.asset} ${e.month}, ${e.early} of ${e.receipts}, first ${e.first}`).join('; ')}; the store holds a fetch made too early`);
     const store = storeCompleteness(dir, HELDOUT_R, access), receipts = receiptsFromExchange(dir, HELDOUT_R, access);
     if (!store.complete || !store.sourceIsExchange || receipts.elsewhere.length || store.source !== SOURCE)
       throw new Error(`the held-out store is not the complete exchange store (${store.problems.length} incomplete months, ` +

@@ -13,14 +13,14 @@ import net from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, publicManifest, rangeMonths, readManifest,
-  readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
+import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, earlyReceipts, loadSeries, publicManifest, rangeMonths,
+  readManifest, readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
 import {REFERENCE_ENGINE, localGates, mainGates, openHeldout, runOnceGates} from './heldout-gate.mjs';
 import {REFERENCE_ENGINE as STUDY_REFERENCE_ENGINE} from './study.mjs';
 import {protocolWindows, MINUTE, DAY} from './windows.mjs';
 import {syntheticMarket} from './synthetic.mjs';
-import {BAR, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf,
+import {BAR, DATA_DIR, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf,
   rulesFrozen, runCommand, fetchCommand, uncommittedFiles} from './heldout-r.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -406,6 +406,73 @@ test('one look only, in any clone: a run on record refuses fetch and run, and fe
   other.git('commit', '--quiet', '-m', 'the marker removed');
   other.git('push', '--quiet', 'origin', 'main');
   assert.throws(() => openHeldout({purpose: 'fetch', root: other.root, now}), /a run has started: commits reachable from HEAD or origin\/main/);
+});
+
+test('receipts received before RUN_AFTER or the freeze are refused: the fetcher does not reuse them, a run is INVALID', async t => {
+  const HOUR = 60 * MINUTE, now = RUN_AFTER + DAY;
+  {
+    // A day of held-out candles fetched an hour before RUN_AFTER, into the fixture's store.
+    const {root} = fixtureRepo(t), early = RUN_AFTER - HOUR, stub = await stubExchange(t, {clock: () => early});
+    const access = openHeldout({purpose: 'fetch', root, now});
+    assert.equal(access.notBefore, RUN_AFTER);                   // the freeze (2027-01-01) is earlier than RUN_AFTER
+    const dir = join(root, DATA_DIR), day = {range: HELDOUT_R, access, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet, from: '2025-09-30', to: '2025-10-01'};
+    await fetchCandles({dir, clock: () => early, ...day});
+    assert.deepEqual(earlyReceipts(dir, HELDOUT_R, RUN_AFTER, access).map(({asset, month, early: n, receipts}) => [asset, month, n === receipts]),
+      [['BTC', '2025-09', true], ['LINK', '2025-09', true]]);
+    assert.deepEqual(earlyReceipts(dir, HELDOUT_R, early, access), []);
+    // The fetcher will not keep those months, whatever its own clock says, and makes no request.
+    const requests = stub.requests.length;
+    await assert.rejects(fetchCandles({dir, clock: () => now, ...day}),
+      /holds held-out months with receipts received before 2027-08-04T01:00:00\.000Z .*BTC 2025-09, 5 of 5, first 2027-08-04T00:00:00\.000Z.*refused, not reused or replaced/);
+    await assert.rejects(fetchCommand({root, now, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0, clock: () => now}), /receipts received before/);
+    assert.equal(stub.requests.length, requests);
+    // The run starts, finds them, and records INVALID with the cause.
+    const record = await runCommand({root, now, workers: 0, log: quiet});
+    assert.equal(record.label, 'INVALID');
+    assert.match(record.cause, /^receipts received before 2027-08-04T01:00:00\.000Z \(the later of RUN_AFTER and the freeze commit\): BTC 2025-09, 5 of 5, first 2027-08-04T00:00:00\.000Z; LINK 2025-09/);
+    assert.equal(record.receiptsNotBefore, '2027-08-04T01:00:00.000Z');
+  }
+  {
+    // Frozen after RUN_AFTER: receipts must also post-date the freeze commit.
+    const freeze = '2027-08-10T00:00:00Z', {root} = fixtureRepo(t, {date: freeze}), stub = await stubExchange(t);
+    const access = openHeldout({purpose: 'fetch', root, now: utc(freeze) + DAY});
+    assert.equal(access.freezeTime, utc(freeze));
+    assert.equal(access.notBefore, utc(freeze));
+    const dir = join(root, DATA_DIR);
+    await fetchCandles({dir, range: HELDOUT_R, access, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet, assets: ['BTC'],
+      from: '2025-09-30', to: '2025-10-01', clock: () => RUN_AFTER + DAY});
+    assert.equal(earlyReceipts(dir, HELDOUT_R, access.notBefore, access).length, 1);
+  }
+  // A Date header earlier than notBefore counts too, and a given clock is for loopback only.
+  {
+    const {root} = fixtureRepo(t), stub = await stubExchange(t, {clock: () => RUN_AFTER - DAY});
+    const access = openHeldout({purpose: 'fetch', root, now}), dir = tmp(t);
+    await fetchCandles({dir, range: HELDOUT_R, access, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet, assets: ['LINK'],
+      from: '2025-09-30', to: '2025-10-01', clock: () => now});
+    assert.deepEqual(earlyReceipts(dir, HELDOUT_R, RUN_AFTER, access).map(e => [e.asset, e.first]), [['LINK', '2027-08-03T01:00:00.000Z']]);
+    await assert.rejects(fetchCandles({dir: tmp(t), clock: () => now, log: quiet, from: '2025-09-01', to: '2025-09-02'}),
+      /a given clock is for a loopback test server only/);
+  }
+});
+
+test('the whole procedure on a frozen fixture: a full fetch from the loopback stub, one run that refuses it, then nothing', async t => {
+  // A test access fetches from loopback only, so its store is labelled and receipted as the loopback server's: the
+  // run reads it to the end of its checks and records INVALID. No access a test can open yields a held-out result.
+  const HOUR = 60 * MINUTE, {root} = fixtureRepo(t), stub = await stubExchange(t, {clock: () => RUN_AFTER + 2 * HOUR});
+  const summary = await fetchCommand({root, now: RUN_AFTER + HOUR, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0,
+    clock: () => RUN_AFTER + 2 * HOUR});
+  assert.equal(summary.assets.BTC.rows, (HELDOUT_R.to - HELDOUT_R.from) / MINUTE);
+  assert.equal(summary.assets.LINK.rows, (HELDOUT_R.to - HELDOUT_R.from) / MINUTE);
+  assert.ok(stub.requests.every(r => r.start >= HELDOUT_R.from && r.end < HELDOUT_R.to));
+  const record = await runCommand({root, now: RUN_AFTER + 3 * HOUR, workers: 0, log: quiet});
+  assert.equal(record.label, 'INVALID');
+  assert.equal(record.cause, 'the held-out store is not the complete exchange store (0 incomplete months, 48 months with receipts from elsewhere)');
+  assert.equal(record.code.commit, execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim());
+  assert.deepEqual(outputs(root).sort(), Object.values(OUT).sort());
+  const requests = stub.requests.length;
+  await assert.rejects(fetchCommand({root, now: RUN_AFTER + 4 * HOUR, log: quiet, baseUrl: stub.baseUrl, pauseMs: 0}), /fetch refused: a run has started/);
+  await assert.rejects(runCommand({root, now: RUN_AFTER + 4 * HOUR, workers: 0, log: quiet}), /run refused: a run has started/);
+  assert.equal(stub.requests.length, requests);
 });
 
 test('one gate for both: the commands refuse with exactly what openHeldout refuses with', async t => {

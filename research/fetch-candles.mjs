@@ -46,7 +46,7 @@ import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, HELDOUT_R, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
-  checkStoreAccess, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
+  checkStoreAccess, earlyReceipts, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
 
 export {SOURCE};                            // defined in dataset.mjs, where storeCompleteness compares it
 export const COINBASE_URL = 'https://api.exchange.coinbase.com';
@@ -137,10 +137,13 @@ const duration = ms => {
 // research/heldout-r.mjs, which gives its own directory. Only those two constants of research/dataset.mjs are
 // accepted, and every request, received row and stored row is checked against the one given. HELDOUT_R also needs
 // `access`, opened for a fetch by research/heldout-gate.mjs openHeldout; a test access (another repository or a given
-// clock) may fetch from a loopback host only. All of this is checked before any request and any read.
+// clock) may fetch from a loopback host only. All of this is checked before any request and any read. For HELDOUT_R
+// a stored month is kept only when none of its receipts was received before the access's notBefore (research/
+// dataset.mjs earlyReceipts); a month that holds one is refused, not reused or quietly replaced.
+// `clock` (tests only, loopback only) dates the receipts and manifest entries instead of Date.now.
 export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION, access = null,
   baseUrl = COINBASE_URL, pauseMs = 250, maxAttempts = 6, backoffMs = 500, timeoutMs = 15000,
-  fetchImpl = globalThis.fetch, log = console.error} = {}) {
+  fetchImpl = globalThis.fetch, log = console.error, clock = Date.now} = {}) {
   // ---- the hard guard and every other refusal, before any request exists
   checkRange(range);
   if (from === undefined) from = iso(range.from).slice(0, 10);
@@ -163,6 +166,8 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
   if (!base.loopback && backoffMs < MIN_PUBLIC_WAIT_MS) throw new Error(`backoffMs below ${MIN_PUBLIC_WAIT_MS} is refused for the public exchange`);
   if (!within(timeoutMs, 0) || timeoutMs === 0) throw new Error(`timeoutMs must be a positive number of at most ${MAX_WAIT_MS} (5 minutes)`);
   if (typeof fetchImpl !== 'function' || typeof log !== 'function') throw new Error('fetchImpl and log must be functions');
+  if (typeof clock !== 'function') throw new Error('clock must be a function');
+  if (clock !== Date.now && !base.loopback) throw new Error('a given clock is for a loopback test server only');
   checkStoreAccess(range, access, dir);
   if (range === HELDOUT_R) {
     if (access.purpose !== 'fetch') throw new Error('the held-out range is fetched only with an access opened for a fetch');
@@ -191,6 +196,14 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
     });
     for (const plan of todo[asset]) for (const [start, end] of plan.chunks) candleUrl(base.origin, asset, start, end, range);
   }
+  if (range === HELDOUT_R && readManifest(dir, range, access)) {
+    const kept = new Set(assets.flatMap(asset => months.filter(plan => !todo[asset].includes(plan)).map(plan => `${asset} ${plan.month}`)));
+    const early = earlyReceipts(dir, range, access.notBefore, access).filter(found => kept.has(`${found.asset} ${found.month}`));
+    if (early.length)
+      throw new Error(`${dir} holds held-out months with receipts received before ${iso(access.notBefore)} (the later of the ` +
+        `test's RUN_AFTER and the freeze): ${early.map(e => `${e.asset} ${e.month}, ${e.early} of ${e.receipts}, first ${e.first}`).join('; ')}. ` +
+        'A fetch made too early is on disk; it is refused, not reused or replaced: report it');
+  }
   const total = assets.reduce((sum, asset) => sum + todo[asset].reduce((n, plan) => n + plan.chunks.length, 0), 0);
   const began = performance.now(), stop = {error: null}, requests = Object.fromEntries(assets.map(a => [a, 0]));
   let done = 0;
@@ -216,7 +229,7 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
           // A fixed text: the parser's own message quotes the body, and no response text belongs in an error.
           try { rows = JSON.parse(utf8.decode(body)); }
           catch { failure = new Error(`invalid JSON (${body.length} bytes)`); failure.retryable = false; }
-          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: Date.now(), httpDate: response.headers.get('date'),
+          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: clock(), httpDate: response.headers.get('date'),
             sha256: sha256Hex(body), rowCount: Array.isArray(rows) ? rows.length : 0, attempts: attempt + 1}};
         }
       } catch (error) {
@@ -251,7 +264,7 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
     writeAtomic(files.receipts, receiptBytes);
     const entry = (manifest.assets[asset] ??= {months: {}}).months[plan.month] = {rows: times.length, firstClose: times[0] ?? null,
       lastClose: times.at(-1) ?? null, sha256: sha256Hex(bytes), requests: receipts.length, receipts: receipts.length,
-      receiptsSha256: sha256Hex(receiptBytes), emptyResponses, lastBucketPresent: seen.has(plan.to), fetchedAt: iso(Date.now()),
+      receiptsSha256: sha256Hex(receiptBytes), emptyResponses, lastBucketPresent: seen.has(plan.to), fetchedAt: iso(clock()),
       complete: true, from: iso(plan.from), to: iso(plan.to), duplicateRows: duplicates};
     // The manifest is rewritten after every month, assets and months in a fixed order whatever finished first.
     const sorted = Object.fromEntries(ASSETS.filter(a => manifest.assets[a]).map(a => [a, {months:

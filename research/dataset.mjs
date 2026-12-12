@@ -372,6 +372,43 @@ export function receiptsFromExchange(dir = DEFAULT_DIR, range = EXPLORATION, acc
   return {receipts, fromExchange, elsewhere};
 }
 
+// Receipts received too early (research/HOLDOUT_R.md: no held-out candle before the freeze and before the data is
+// complete; research/heldout-gate.mjs notBefore). For every month of the range whose manifest entry is marked
+// complete and binds a receipts file that still matches it, each receipt whose receivedAt is not a time at or after
+// `notBefore` (milliseconds), or whose HTTP Date, when it parses, falls before notBefore's second. A receipt without a
+// Date header is judged by receivedAt alone. Returns [{asset, month, receipts, early, first}], ASSETS order then time
+// order, for the months that hold one: `early` counts them and `first` is the earliest time any of them shows (ISO, or
+// null when none could be read). A month whose receipts file is absent or does not match is not read here:
+// storeCompleteness names it, and the fetcher fetches it again. HELDOUT_R needs `access`.
+export function earlyReceipts(dir, range, notBefore, access = null) {
+  if (!Number.isFinite(notBefore)) throw new Error('earlyReceipts: notBefore must be a time in milliseconds');
+  const manifest = requireManifest(dir, range, access), second = Math.floor(notBefore / 1000) * 1000, found = [];
+  for (const asset of ASSETS) for (const month of rangeMonths(range)) {
+    const entry = manifest.assets[asset]?.months[month];
+    if (entry?.complete !== true || typeof entry.receiptsSha256 !== 'string') continue;
+    let bytes;
+    try { bytes = readFileSync(monthPaths(dir, asset, month).receipts); } catch { continue; }
+    if (sha256Hex(bytes) !== entry.receiptsSha256) continue;
+    let receipts = 0, early = 0, first = Infinity;
+    for (const line of bytes.toString('utf8').split('\n')) {
+      if (!line.length) continue;
+      receipts++;
+      let receivedAt = NaN, dated = NaN;
+      try {
+        const receipt = JSON.parse(line);
+        if (typeof receipt?.receivedAt === 'number') receivedAt = receipt.receivedAt;
+        if (typeof receipt?.httpDate === 'string') dated = Date.parse(receipt.httpDate);
+      } catch { /* unreadable: no time, so early */ }
+      if (!(receivedAt >= notBefore) || dated < second) {
+        early++;
+        for (const time of [receivedAt, dated]) if (Number.isFinite(time) && time < first) first = time;
+      }
+    }
+    if (early) found.push({asset, month, receipts, early, first: Number.isFinite(first) ? iso(first) : null});
+  }
+  return found;
+}
+
 // What the receipts files on disk are, per asset, for the manifest's complete months: {files, receipts, sha256}
 // with files = receipts files found, receipts = their lines in total, sha256 = {"YYYY-MM": SHA-256 of that file}
 // in time order. Read from the files themselves, not from the manifest, so a record can state what was on disk;

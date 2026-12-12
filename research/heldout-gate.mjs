@@ -19,6 +19,11 @@
 // for origin/main's history, reach the remote and run only when 1 to 5 hold, so a refusal today never touches the
 // network.
 //
+// The access object records the purpose, the repository, the clock, HEAD, the freeze time and notBefore: the later of
+// RUN_AFTER and the freeze time, which is the committer time of the newest commit reachable from HEAD that changed
+// research/HOLDOUT_R.md. A held-out receipt received before notBefore is refused: the fetcher does not reuse a month
+// that holds one, and a run that finds one is INVALID (research/dataset.mjs earlyReceipts).
+//
 // What this is not: a security boundary. `root` and `now` can be given from code, so that tests can run against a
 // temporary repository and a chosen clock. An access issued that way is marked `test`: the fetcher then refuses any
 // host but a loopback one, and the library refuses any directory inside this checkout. The gate stops accidents,
@@ -151,7 +156,8 @@ export function localFacts(root = REPOSITORY) {
   const at = file => join(root, file);
   const facts = {rulesText: existsSync(at(RULES_FILE)) ? readFileSync(at(RULES_FILE), 'utf8') : '',
     uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], engineSha256: null,
-    startedFiles: Object.values(OUT).filter(file => existsSync(at(file))), startedCommits: [], head: null, gitError: null};
+    startedFiles: Object.values(OUT).filter(file => existsSync(at(file))), startedCommits: [], head: null,
+    freezeTime: NaN, gitError: null};
   try { facts.engineSha256 = sha256Hex(readFileSync(at('engine.js'))); } catch { /* reported as unreadable */ }
   try {
     const git = gitIn(root);
@@ -166,6 +172,8 @@ export function localFacts(root = REPOSITORY) {
       return blobs.get(file) !== sha256Hex(bytes);
     });
     facts.startedCommits = git('log', '--format=%H', 'HEAD', '--', ...Object.values(OUT)).split('\n').filter(Boolean);
+    const seconds = Number(git('log', '-1', '--format=%ct', 'HEAD', '--', RULES_FILE).trim());
+    facts.freezeTime = seconds > 0 ? seconds * 1000 : NaN;
   } catch (error) { facts.gitError = firstLine(error); }
   return facts;
 }
@@ -213,7 +221,8 @@ export function openHeldout({purpose, root, now} = {}) {
   if (!main.fetchError) problems.push(...runOnceGates({startedCommits: main.startedCommits}));
   if (main.head && main.head !== local.head) problems.push('HEAD moved while the gate was reading it');
   if (problems.length) refuse(problems);
-  const access = Object.freeze({purpose, root: repository, now: clock, head: local.head,
+  const access = Object.freeze({purpose, root: repository, now: clock, head: local.head, freezeTime: local.freezeTime,
+    notBefore: Math.max(RUN_AFTER, Number.isFinite(local.freezeTime) ? local.freezeTime : RUN_AFTER),
     test: repository !== realRoot || now !== undefined});
   issued.add(access);
   return access;
