@@ -3,8 +3,8 @@
 **Status: run on 2026-12-10. The record is [`RESULTS.md`](RESULTS.md) and
 [`results/exploration.json`](results/exploration.json).** It is exploration, not evidence. One of the 13,200
 settings, `R-h5-l10-b160-s0`, was labelled "confirmed and cost-robust", and the app's default setting lost on every
-valid window. See "Runs and records" below for how the run was recorded, a second run on another branch, and an
-independent reproduction.
+valid window. See "Runs and records" below for how the run was recorded, a second run on another branch, an
+independent reproduction, and an accidental fetch of candles from the held-out range.
 
 Simulated cash only. Nothing here places, models or prepares a real order.
 
@@ -18,6 +18,7 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
 | `study.mjs`, `study-worker.mjs`, `settings.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
+| `zero-volume-rows.mjs` | Counts the store's zero-volume rows, read-only; its output is `results/zero-volume-rows.json` (below) |
 | `*.test.mjs` | The harness's own tests: `npm run test:research` |
 
 ## Run it
@@ -61,20 +62,39 @@ node research/study.mjs            # about two minutes on four cores
   receipts, all from the exchange.
 - **A second run, not on `main`.** Another session ran the study again at 2026-12-10T17:29:17Z on its own version of
   the harness (commit `61e6be1`, with an earlier text of the protocol). That record is commit `6fbfbc3` on branch
-  `claude/inspiring-knuth-15bl7t`. It looked at the confirmation windows a second time, which the protocol meant to
-  happen once, and its record says "Deviations: none". It chose the same five nominees and reproduced every shared
-  number exactly. It cannot have changed the nominees, which are chosen on the design windows alone. Grade:
-  **Measured** (both records compared on 2026-12-12).
+  `claude/inspiring-knuth-15bl7t`. Its record says "Deviations: none". It chose the same five nominees and
+  reproduced every shared number exactly. It cannot have changed the nominees, which are chosen on the design windows
+  alone. Grade: **Measured** (both records compared on 2026-12-12). That record lives only on that branch: no tag,
+  pull request or `main` commit holds `6fbfbc3` (**Measured**: `git for-each-ref --contains 6fbfbc3` over all
+  branches and pull request heads, 2026-12-12). If the branch is deleted, the record can be lost. J may want to tag it, for example as `exploration-second-run`.
 - **Independent reproduction.** On 2026-12-12 the candle store was downloaded again from the exchange and the study
   was rerun at `0a2a09f`. Every candle month's SHA-256 and every result matched the committed record. Only download
   times, receipt hashes (which cover each response's raw bytes, so a fresh download changes them), timings, and the
   deviations for the non-default data and output paths differed. Grade: **Measured.**
+- **One look.** Both later runs recomputed the confirmation windows, the second run on its own version of the code
+  and the 2026-12-12 rerun on the same code with candles downloaded again; both matched every shared number, so
+  neither changed what was learned, but the protocol meant the confirmation windows to be looked at once, and both
+  are recorded here.
+- **An accidental fetch from the held-out range, 2026-12-10.** Branch `claude/inspiring-knuth-15bl7t` records it at
+  commit `cf6f877`, in `research/HELDOUT_CONTRACT.md` ("A recorded accidental fetch, 2026-12-10"). A reviewer
+  agent's mutation test reached the exchange. It fetched real BTC and LINK candles for months 2025-09 through at
+  least 2026-06 into a temporary folder. By that agent's own account it opened no candle or receipt, ran no
+  simulation and deleted the folder. Grade: **Self-reported.** PR #15's draft `research/HOLDOUT_R.md` records the
+  same event and says J accepted this exposure on 2026-12-11. That too is an agent's account (**Self-reported**).
+  So data from 2025-09-30 on is still reserved for a held-out test, but some of it has been fetched once.
 - **Zero-volume rows.** The exchange returned a row for every minute, including 1,307 BTC rows and 80,696 LINK rows
   with zero volume. Every one of these is flat: open, high, low and close are equal. They were kept as returned,
   which is what the protocol and the code already did. The PR #13 description says J chose this before the run.
-  That is an agent's account, with no earlier record in the repository (**Self-reported**). The counts are
-  **Measured** (2026-12-12). Because a row came back for every minute, the 90% coverage floor never excluded a
-  window.
+  That is an agent's account, with no earlier record in the repository (**Self-reported**). Because a row came back
+  for every minute, the 90% coverage floor never excluded a window.
+- **Many zero-volume rows still moved.** 56,511 of the 80,696 LINK rows, and 105 of the 1,307 BTC rows, close at a
+  different price from the minute before. So the exchange's price changed in a minute with no trade, and a fill
+  priced from such a minute had no trade behind its price. Grade: **Measured** for all the counts in this and the
+  bullet above (`node research/zero-volume-rows.mjs` on 2026-12-12, output in
+  [`results/zero-volume-rows.json`](results/zero-volume-rows.json); all 138 month files match the SHA-256s in
+  `results/exploration.json`). PR #17's draft `research/DIAGNOSTICS.md` (section 8, not on `main`) reports that
+  none of the 58 confirmation trades of `R-h5-l10-b160-s0` fills on such a row or has one in its lookback, and
+  that 1 of its 490 design trades fills on one (**Measured** there).
 
 ## What the bundled sample already says about costs
 
