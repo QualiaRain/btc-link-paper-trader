@@ -41,12 +41,12 @@
 // The public exchange is never asked again sooner than 200 ms, between requests or between attempts of one request,
 // and one request is attempted at most 10 times. A loopback test server is exempt from the 200 ms floor and from
 // the 10-attempt ceiling, not from the 5 minute maximum.
-import {mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, HELDOUT_R, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
-  checkStoreAccess, earlyReceipts, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
+  checkStoreAccess, earlyInReceipts, earlyReceipts, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
 
 export {SOURCE};                            // defined in dataset.mjs, where storeCompleteness compares it
 export const COINBASE_URL = 'https://api.exchange.coinbase.com';
@@ -139,7 +139,8 @@ const duration = ms => {
 // `access`, opened for a fetch by research/heldout-gate.mjs openHeldout; a test access (another repository or a given
 // clock) may fetch from a loopback host only. All of this is checked before any request and any read. For HELDOUT_R
 // a stored month is kept only when none of its receipts was received before the access's notBefore (research/
-// dataset.mjs earlyReceipts); a month that holds one is refused, not reused or quietly replaced.
+// dataset.mjs earlyReceipts); a month that holds one is refused, not reused or quietly replaced. A month it would
+// fetch again is refused too when the receipts file on disk for it holds an early receipt (earlyInReceipts).
 // `clock` (tests only, loopback only) dates the receipts and manifest entries instead of Date.now.
 export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION, access = null,
   baseUrl = COINBASE_URL, pauseMs = 250, maxAttempts = 6, backoffMs = 500, timeoutMs = 15000,
@@ -203,6 +204,22 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
       throw new Error(`${dir} holds held-out months with receipts received before ${iso(access.notBefore)} (the later of the ` +
         `test's RUN_AFTER and the freeze): ${early.map(e => `${e.asset} ${e.month}, ${e.early} of ${e.receipts}, first ${e.first}`).join('; ')}. ` +
         'A fetch made too early is on disk; it is refused, not reused or replaced: report it');
+  }
+  // A month to be fetched again (incomplete, or its files no longer match the manifest) would overwrite its receipts
+  // file. Read whatever receipts file is on disk first, with or without a manifest entry, so that evidence of an early
+  // fetch is reported, not destroyed.
+  if (range === HELDOUT_R) {
+    const replaced = [];
+    for (const asset of assets) for (const plan of todo[asset]) {
+      let bytes;
+      try { bytes = readFileSync(monthPaths(dir, asset, plan.month).receipts); } catch { continue; }
+      const found = earlyInReceipts(bytes, access.notBefore);
+      if (found.early) replaced.push(`${asset} ${plan.month}, ${found.early} of ${found.receipts}, first ${found.first}`);
+    }
+    if (replaced.length)
+      throw new Error(`${dir} holds receipts received before ${iso(access.notBefore)} (the later of the test's RUN_AFTER ` +
+        `and the freeze) in months this fetch would fetch again: ${replaced.join('; ')}. Fetching would overwrite them; ` +
+        'refused, not replaced: report it');
   }
   const total = assets.reduce((sum, asset) => sum + todo[asset].reduce((n, plan) => n + plan.chunks.length, 0), 0);
   const began = performance.now(), stop = {error: null}, requests = Object.fromEntries(assets.map(a => [a, 0]));

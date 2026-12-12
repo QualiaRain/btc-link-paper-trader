@@ -13,8 +13,9 @@ import net from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, earlyReceipts, loadSeries, publicManifest, rangeMonths,
-  readManifest, readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
+import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, earlyInReceipts, earlyReceipts, loadSeries, monthPaths,
+  publicManifest, rangeMonths, readManifest, readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness,
+  explorationMonths} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
 import {REFERENCE_ENGINE, localGates, mainGates, openHeldout, runOnceGates} from './heldout-gate.mjs';
 import {REFERENCE_ENGINE as STUDY_REFERENCE_ENGINE} from './study.mjs';
@@ -59,6 +60,9 @@ net.Socket.prototype.connect = function connect(...args) {
   }
   return realConnect.apply(this, args);
 };
+// Child processes are outside the guard above. The gate's git commands (git fetch among them) inherit this
+// variable, which lets git use no transport but local files; every fixture's origin is a local bare repository.
+process.env.GIT_ALLOW_PROTOCOL = 'file';
 // This checkout's output files as they were when the tests began: no test may create one.
 const OUTPUTS_AT_START = Object.values(OUT).map(path => existsSync(join(ROOT, path)));
 
@@ -513,6 +517,26 @@ test('receipts received before RUN_AFTER or the freeze are refused: the fetcher 
     await assert.rejects(fetchCandles({dir: tmp(t), clock: () => now, log: quiet, from: '2025-09-01', to: '2025-09-02'}),
       /a given clock is for a loopback test server only/);
   }
+});
+
+test('a held-out month the fetcher would fetch again is refused when its receipts on disk are early, so they are not overwritten', async t => {
+  const HOUR = 60 * MINUTE, now = RUN_AFTER + DAY, early = RUN_AFTER - HOUR;
+  const {root} = fixtureRepo(t), stub = await stubExchange(t, {clock: () => early});
+  const access = openHeldout({purpose: 'fetch', root, now}), dir = join(root, DATA_DIR);
+  const day = {range: HELDOUT_R, access, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet, assets: ['BTC'], from: '2025-09-30', to: '2025-10-01'};
+  await fetchCandles({dir, clock: () => early, ...day});
+  const paths = monthPaths(dir, 'BTC', '2025-09'), receipts = readFileSync(paths.receipts);
+  assert.equal(earlyInReceipts(receipts, RUN_AFTER).early, earlyInReceipts(receipts, RUN_AFTER).receipts);
+  assert.deepEqual(earlyInReceipts(receipts, early), {receipts: earlyInReceipts(receipts, early).receipts, early: 0, first: null});
+  const requests = stub.requests.length, wouldRefetch = /in months this fetch would fetch again: BTC 2025-09, 5 of 5, first 2027-08-04T00:00:00\.000Z\. Fetching would overwrite them/;
+  // The candle file removed: the month would be fetched again. Refused, and the receipts file is as it was.
+  rmSync(paths.candles);
+  await assert.rejects(fetchCandles({dir, clock: () => now, ...day}), wouldRefetch);
+  // No manifest at all (a fetch that stopped before writing one): the receipts file on disk still refuses.
+  rmSync(join(dir, 'manifest.json'));
+  await assert.rejects(fetchCandles({dir, clock: () => now, ...day}), wouldRefetch);
+  assert.deepEqual(readFileSync(paths.receipts), receipts);
+  assert.equal(stub.requests.length, requests);
 });
 
 test('the whole procedure on a frozen fixture: a full fetch from the loopback stub, one run that refuses it, then nothing', async t => {

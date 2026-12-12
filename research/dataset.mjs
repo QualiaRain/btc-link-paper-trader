@@ -382,31 +382,40 @@ export function receiptsFromExchange(dir = DEFAULT_DIR, range = EXPLORATION, acc
 // storeCompleteness names it, and the fetcher fetches it again. HELDOUT_R needs `access`.
 export function earlyReceipts(dir, range, notBefore, access = null) {
   if (!Number.isFinite(notBefore)) throw new Error('earlyReceipts: notBefore must be a time in milliseconds');
-  const manifest = requireManifest(dir, range, access), second = Math.floor(notBefore / 1000) * 1000, found = [];
+  const manifest = requireManifest(dir, range, access), found = [];
   for (const asset of ASSETS) for (const month of rangeMonths(range)) {
     const entry = manifest.assets[asset]?.months[month];
     if (entry?.complete !== true || typeof entry.receiptsSha256 !== 'string') continue;
     let bytes;
     try { bytes = readFileSync(monthPaths(dir, asset, month).receipts); } catch { continue; }
     if (sha256Hex(bytes) !== entry.receiptsSha256) continue;
-    let receipts = 0, early = 0, first = Infinity;
-    for (const line of bytes.toString('utf8').split('\n')) {
-      if (!line.length) continue;
-      receipts++;
-      let receivedAt = NaN, dated = NaN;
-      try {
-        const receipt = JSON.parse(line);
-        if (typeof receipt?.receivedAt === 'number') receivedAt = receipt.receivedAt;
-        if (typeof receipt?.httpDate === 'string') dated = Date.parse(receipt.httpDate);
-      } catch { /* unreadable: no time, so early */ }
-      if (!(receivedAt >= notBefore) || dated < second) {
-        early++;
-        for (const time of [receivedAt, dated]) if (Number.isFinite(time) && time < first) first = time;
-      }
-    }
-    if (early) found.push({asset, month, receipts, early, first: Number.isFinite(first) ? iso(first) : null});
+    const {receipts, early, first} = earlyInReceipts(bytes, notBefore);
+    if (early) found.push({asset, month, receipts, early, first});
   }
   return found;
+}
+
+// One receipts file's bytes against notBefore, by earlyReceipts' rule: {receipts, early, first (ISO or null)}. It
+// reads the bytes only, with no manifest, so research/fetch-candles.mjs can also ask it of a file it would replace.
+export function earlyInReceipts(bytes, notBefore) {
+  if (!Number.isFinite(notBefore)) throw new Error('earlyInReceipts: notBefore must be a time in milliseconds');
+  const second = Math.floor(notBefore / 1000) * 1000;
+  let receipts = 0, early = 0, first = Infinity;
+  for (const line of Buffer.from(bytes).toString('utf8').split('\n')) {
+    if (!line.length) continue;
+    receipts++;
+    let receivedAt = NaN, dated = NaN;
+    try {
+      const receipt = JSON.parse(line);
+      if (typeof receipt?.receivedAt === 'number') receivedAt = receipt.receivedAt;
+      if (typeof receipt?.httpDate === 'string') dated = Date.parse(receipt.httpDate);
+    } catch { /* unreadable: no time, so early */ }
+    if (!(receivedAt >= notBefore) || dated < second) {
+      early++;
+      for (const time of [receivedAt, dated]) if (Number.isFinite(time) && time < first) first = time;
+    }
+  }
+  return {receipts, early, first: Number.isFinite(first) ? iso(first) : null};
 }
 
 // What the receipts files on disk are, per asset, for the manifest's complete months: {files, receipts, sha256}
