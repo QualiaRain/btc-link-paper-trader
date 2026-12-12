@@ -175,10 +175,11 @@ simulator. Outside this item, this file quotes no figure from PR #17. If PR #17 
 - A3 and "Not reproduced here" should cite PR #17's second-venue result (Measured there) in place of "no figure".
 - **The two stress implementations agree today.** A check on 2026-12-12, made first by an independent review of
   both pull requests and repeated for this file, compared value by value `stress-values.json` (commit e5fdb3b) and
-  `amendment-values.json` (commit 4155139) with PR #17's diagnostics results (`research/results/diagnostics.json`
+  `amendment-values.json` (commit 4a0f92b) with PR #17's diagnostics results (`research/results/diagnostics.json`
   on its branch, at its commits 23927f9 and 3392771). Every value both hold for windows 50 to 73 is bit-identical,
-  except two. The identical ones: each mean, p-value, fill count and per-window return of the base, delay,
-  next-open, half-spread, range-linked, fixed-fee and rule-fee runs; the round-trip and top-10 figures; the 33
+  except two. The identical ones: each mean, p-value and fill count of the base, delay, next-open,
+  half-spread, range-linked, fixed-fee and rule-fee runs, and the per-window returns and fills of the base run (the
+  only run for which both files hold per-window values); the round-trip and top-10 figures; the 33
   episode rows; the five phases and their average; and both p-values without the two best windows. The two others
   differ only in the last digits. The fee per fill at which the mean reaches zero is 36.188386596859345 bps in
   `stress-values.json` and 36.18838659679757 bps in PR #17: the two bisections use different brackets and step
@@ -196,7 +197,7 @@ simulator. Outside this item, this file quotes no figure from PR #17. If PR #17 
   then drop the other.
 - `research/dataset.mjs` imports `research/heldout-gate.mjs`, so on a tree with both pull requests PR #17's
   diagnostics module list must include it. Since its commit 3392771, PR #17 works that list out from the import
-  graph. On a scratch merge of that commit with PR #18's commit 4dae942, PR #17's module test and the test
+  graph. On a scratch merge of that commit with PR #18's commit 7441a76, PR #17's module test and the test
   "MODULES is the import graph of research/heldout-r.mjs" in `research/heldout-gate.test.mjs` both pass, and so
   does `npm run test:research` (276 tests: 275 pass, 1 skipped) (Measured on 2026-12-12; the merge is on no
   branch).

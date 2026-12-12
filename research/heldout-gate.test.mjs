@@ -314,7 +314,7 @@ test('MODULES is the import graph of research/heldout-r.mjs, plus research/PROTO
     'every file research/heldout-r.mjs imports, directly or not, and the two rules files are in MODULES, and nothing else');
 });
 
-test('last:no test in this file reached a host other than loopback, and nothing in this checkout changed', () => {
+test('last: no test in this file reached a host other than loopback, and nothing in this checkout changed', () => {
   assert.deepEqual(contacted, []);
   assert.deepEqual(Object.values(OUT).map(path => existsSync(join(ROOT, path))), OUTPUTS_AT_START);
   assert.equal(existsSync(join(ROOT, DATA_DIR)), STORE_AT_START);
