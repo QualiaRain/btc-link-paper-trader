@@ -30,6 +30,8 @@ Inputs (Measured, from `research/results/exploration.json`): mean of r 0.835% pe
 | 24 | resample | full | 92.7% | 92.7% | 94.8% |
 | 24 | resample | half | 31.9% | 31.9% | 36.1% |
 
+Each figure is a share of 10000 trials, so it carries Monte Carlo error: a standard error of sqrt(p(1 - p) / 10000), at most 0.5 points (largest here 0.47 points, pass rule column). A 95% interval is about ±1.0 points, so read the figures to the whole percent (Measured: computed by `renderReport` from the trial count and each figure).
+
 ## Reading
 
 - With 24 windows the rule passes 81.3% (normal) or 92.7% (resample) of the time at full size, and 32.9% or 31.9% at half size.

@@ -106,6 +106,11 @@ export function renderReport(table) {
     '## Result', '',
     `| Windows | Model | Size | Pass rule (at least ${table.minValid} valid) | Pass rule, minimum set to the number of windows | Plain one-sided t-test, p < 0.05 |`,
     '|--:|---|---|--:|--:|--:|', ...rows, '',
+    `Each figure is a share of ${table.trials} trials, so it carries Monte Carlo error: a standard error of ` +
+      `sqrt(p(1 - p) / ${table.trials}), at most ${(100 * Math.sqrt(0.25 / table.trials)).toFixed(1)} points (largest here ` +
+      `${(100 * Math.max(...table.cells.map(c => Math.sqrt(c.rule * (1 - c.rule) / c.trials)))).toFixed(2)} points, pass rule column). ` +
+      `A 95% interval is about ±${(196 * Math.sqrt(0.25 / table.trials)).toFixed(1)} points, so read the figures to the whole percent ` +
+      '(Measured: computed by `renderReport` from the trial count and each figure).', '',
     '## Reading', '',
     `- With 24 windows the rule passes ${n24('normal', 'full')} (normal) or ${n24('resample', 'full')} (resample) of the time ` +
       `at full size, and ${n24('normal', 'half')} or ${n24('resample', 'half')} at half size.`,

@@ -125,6 +125,51 @@ contract on branch `claude/inspiring-knuth-15bl7t` excluded the window that hold
 it (as drafted); exclude it, which leaves one window fewer and the same 20-window minimum; or keep it and also report
 the result without it. No exploration value applies.
 
+## A6. Corrections to HOLDOUT_R.md before the freeze
+
+These change no rule, window or threshold. They make J's text match what the code does. Each needs J's approval,
+since the file is his.
+
+a. **The power table.** "How many windows" calls its figures the "chance of passing" (68% / 28% at 15 windows,
+   86% / 40% at 24). They appear to be plain one-sided t-test power, not the pass rule (Inferred; their method is
+   not recorded). Proposal: relabel the paragraph and the column "plain one-sided t-test power (not the pass rule)",
+   or replace them with the pass-rule figures of `research/HOLDOUT_R_POWER.md`. Either way, say that 15 windows
+   could not pass at all: the rule needs at least 20 valid windows (Measured: 0.0% in every 15-window row of
+   `research/HOLDOUT_R_POWER.md`).
+b. **Procedure step 4 lists only some refusals.** The code now also refuses: code that differs from the freeze
+   commit (the newest commit that changed HOLDOUT_R.md); HEAD that is not on main, or rules that differ from main's;
+   a shallow clone; a file hidden from `git diff` (assume-unchanged, skip-worktree) or whose bytes are not the blob at
+   HEAD; an engine.js other than the one at 6f6b693; results on any branch, local or on origin, or the ref
+   `refs/heldout/started`; and an exchange answer dated before notBefore, or a store with a receipt received before
+   it (notBefore is the later of 2027-08-04 01:00 UTC and the freeze commit). Proposal: name these in step 4, so the
+   frozen text says what the run will refuse (source: `research/heldout-gate.mjs`, header).
+c. **Commit and push the started marker at once.** Run-once rests on files and history. A run's files are untracked
+   until someone commits them. A fresh clone does not hold the ref `refs/heldout/started`, and a run whose files sit
+   only on an unpushed computer leaves no trace elsewhere. Proposal: step 4 says to commit
+   `research/results/holdout-r.started.json` and push it to main right after `run` starts, then commit and push the
+   record and report when it ends, whatever they say.
+d. **The restored real-checkout refusal test.** `research/heldout-r.test.mjs`, "the commands refuse today, before
+   any request or any file", runs the commands of this checkout with the real clock. Once the clock passes
+   2027-08-04 01:00 UTC, or once the rules say FROZEN, its expected message no longer matches and it fails. It is
+   kept as it was, unchanged. Proposal: at the freeze, J approves a replacement beside it that gives a fixed clock
+   (the file's TODAY) and expects the refusal that a frozen checkout gives a test access ("a test access ... lies
+   inside this checkout"), and retires the original then.
+
+## A7. If PR #17 is merged
+
+PR #17 (diagnostics) commits a second-venue comparison, `research/results/cross-venue.json`, with its script, and a
+fuller fill-stress run (reported by a review of both pull requests; neither is on this branch, so no figure from
+them is quoted here). If it is merged:
+
+- A3 and "Not reproduced here" should cite `research/results/cross-venue.json` (Measured) instead of saying the
+  comparison is not in this repository.
+- The stress figures of A1, A2 and the last section should cite whichever stress output is kept.
+- Keep one stress implementation. Two simulators, drivers and results files compute the same figures and can drift.
+  `research/fastsim-stress.mjs` patches `research/fastsim.mjs` as committed and fails at import if a patched line
+  changes, so it is the one to keep; the other script, its test and its results file would go.
+- `research/dataset.mjs` imports `research/heldout-gate.mjs`, so a module list that hashes "every module that runs"
+  (#17's `research/diagnostics/run.mjs`) should include it.
+
 ## Not reproduced here
 
 Agents ran these in scratch scripts on 2026-12-12. Neither the scripts nor the second venue's data are in this
@@ -155,13 +200,13 @@ Against waiting:
 - It is fragile: with the grid moved by 2 minutes the mean is +0.037%, p 0.452, and without its two best windows
   p is 0.0160 (Measured, `amendment-values.json`). The top 10 of 58 round trips make 90% of the net (Measured,
   `stress-values.json`).
-- If the true gain is half the exploration's, 24 windows pass 32.9% (normal model) or 31.9% (resampled) of the time
-  (Measured, `research/HOLDOUT_R_POWER.md`). A FAILED would then not tell "no gain" from "a gain too small to see"
+- If the true gain is half the exploration's, 24 windows pass 32.9% (normal model) or 31.9% (resampled) of the time,
+  each within about ±1 point (95% Monte Carlo interval from 10000 trials) (Measured, `research/HOLDOUT_R_POWER.md`). A FAILED would then not tell "no gain" from "a gain too small to see"
   (Inferred).
 
 The choices, all J's:
 
 1. Freeze `research/HOLDOUT_R.md` as drafted.
-2. Freeze it with some of A1 to A5, written into it before the freeze.
+2. Freeze it with some of A1 to A6, written into it before the freeze.
 3. Stop the line: do not freeze, record the decision in `research/HOLDOUT_R.md`, and do no further agent work on
    this setting unless J asks.
