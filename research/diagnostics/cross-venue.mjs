@@ -2,19 +2,26 @@
 //
 //   NODE_USE_ENV_PROXY=1 node research/diagnostics/cross-venue.mjs [--diagnostics research/results/diagnostics.json]
 //     [--data .research-data] [--cache .research-data-binance] [--out research/results/cross-venue.json]
-//     [--report research/DIAGNOSTICS.md] [--offline]
+//     [--report research/DIAGNOSTICS.md] [--published research/results/cross-venue.json] [--offline]
+//   Paths other than --data are read against the repository root when relative and used as given when absolute.
 //
 // It reprices the same trades (the confirmation trades the diagnostics logged, at Coinbase closes) at Binance spot
 // closes. Source: Binance's public daily archives of one-minute klines on data.binance.vision, for LINKUSDT and
 // BTCUSDT, ONLY for the UTC dates on which a trade's entry or exit minute falls. Every file is checked against the
 // SHA-256 Binance publishes beside it (the .CHECKSUM file) before it is read, and kept in a git-ignored cache
-// folder; a cached file that still verifies is not fetched again. Hard limits, with no override: a date is refused
-// unless the whole day lies inside the exploration range [2020-01-01, 2025-09-30), and no other host is contacted.
-// Redirects are refused (fetch with redirect: 'error'), so a reply from the archive host cannot send the request on to
-// another host. With --offline nothing is fetched at all; a needed file missing from the checked cache gives status
-// 'not-cached'. If the host cannot be reached, status is 'unreachable'. Either way the output says so and the report's
-// cross-venue section says the check did not run. Any other failure (a refused date or host, a file that fails its
-// SHA-256, CRC-32 or row checks) is thrown: it is an error, not an outage.
+// folder; a cached file that still verifies is not fetched again. The published SHA-256 of every file is recorded in
+// the output (files[].sha256), and the committed research/results/cross-venue.json is the record a later run checks
+// against (--published): every file must hash to the value recorded there when one is recorded. An offline run
+// requires a recorded value for every file, so it checks the cache against what Binance published on the online run,
+// not only against the .CHECKSUM file cached beside it. Hard limits, with no override: a date is refused unless the
+// whole day lies inside the exploration range [2020-01-01, 2025-09-30), and no other host is contacted. Redirects are
+// refused (fetch with redirect: 'error'), so a reply from the archive host cannot send the request on to another
+// host. With --offline nothing is fetched at all; a needed file missing from the cache gives status 'not-cached'. If
+// the host cannot be reached (a network failure or timeout, or an HTTP 5xx, three times), status is 'unreachable'.
+// Either way the output says so and the report's cross-venue section says the check did not run. Any other failure
+// is thrown: it is an error, not an outage. That includes a refused date or host, a redirect, an HTTP 3xx or 4xx
+// reply (a refusal by a proxy among them), a file that fails its SHA-256, CRC-32 or row checks, and a file whose
+// SHA-256 differs from the recorded one.
 //
 // Alignment: the store stamps a Coinbase candle with its close time T; a Binance kline is stamped with its open time,
 // so the Binance minute that closes at T is the kline that opens at T - 60 s. Binance quotes USDT, Coinbase USD;
@@ -22,7 +29,7 @@
 // Simulated cash only; this changes no record and no label.
 import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {inflateRawSync, crc32} from 'node:zlib';
 import {MINUTE, DAY, ASSETS, lowerBound} from '../windows.mjs';
@@ -43,7 +50,8 @@ export const SYMBOLS = Object.freeze({BTC: 'BTCUSDT', LINK: 'LINKUSDT'});
 export const PREMIUM_DAY_PCT = 7;
 const REPOSITORY = fileURLToPath(new URL('../..', import.meta.url));
 export const DEFAULTS = Object.freeze({diagnostics: 'research/results/diagnostics.json', data: DEFAULT_DIR,
-  cache: '.research-data-binance', out: 'research/results/cross-venue.json', report: 'research/DIAGNOSTICS.md'});
+  cache: '.research-data-binance', out: 'research/results/cross-venue.json', report: 'research/DIAGNOSTICS.md',
+  published: 'research/results/cross-venue.json'});
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const dayOf = time => new Date(time).toISOString().slice(0, 10);
@@ -116,6 +124,8 @@ export function parseKlines(text) {
 // Only these two errors mean "the check did not run"; runCrossVenue rethrows every other error.
 export class Unreachable extends Error {}
 export class NotCached extends Error {}
+// A reply that is not an outage: a redirect or an HTTP 3xx or 4xx. Thrown at once, not retried.
+export class Refused extends Error {}
 
 export async function fetchBytes(url, fetcher = globalThis.fetch) {
   if (new URL(url).hostname !== HOST) throw new Error('Refused: not the archive host');
@@ -123,15 +133,22 @@ export async function fetchBytes(url, fetcher = globalThis.fetch) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(60000)});
+      if (response.status >= 300 && response.status < 500) throw new Refused(`${url}: HTTP ${response.status}; refused, not an outage`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return Buffer.from(await response.arrayBuffer());
-    } catch (error) { last = error; }
+    } catch (error) {
+      if (error instanceof Refused) throw error;
+      // fetch with redirect: 'error' rejects a redirect with TypeError('fetch failed', {cause: 'unexpected redirect'}).
+      if (/redirect/i.test(String(error?.cause?.message ?? ''))) throw new Refused(`${url}: a redirect; refused, not an outage`);
+      last = error;
+    }
   }
   throw new Unreachable(`${url}: ${last?.message ?? last}`);
 }
 
-// One symbol-day: from the cache when it verifies, else fetched (unless offline), verified, cached.
-export async function archive(symbol, date, cache, offline, fetcher) {
+// One symbol-day: from the cache when it verifies, else fetched (unless offline), verified, cached. recorded is the
+// published SHA-256 the committed record keeps for this file, or undefined; offline, it is required.
+export async function archive(symbol, date, cache, offline, fetcher, recorded) {
   const {zip, checksum, name} = archiveUrl(symbol, date);
   const zipPath = join(cache, name), sumPath = `${zipPath}.CHECKSUM`;
   let bytes = existsSync(zipPath) ? readFileSync(zipPath) : null, sum = existsSync(sumPath) ? readFileSync(sumPath, 'utf8') : null;
@@ -143,9 +160,14 @@ export async function archive(symbol, date, cache, offline, fetcher) {
     fetched = true;
   }
   const published = verifyChecksum(bytes, sum, name);
+  if (recorded === undefined && offline)
+    throw new Error(`${name}: no published SHA-256 is recorded for it, so an offline run could check the cache only against itself; refused`);
+  if (recorded !== undefined && published !== recorded)
+    throw new Error(`${name}: SHA-256 ${published} differs from the recorded published value ${recorded}`);
   if (fetched) { mkdirSync(cache, {recursive: true}); writeFileSync(zipPath, bytes); writeFileSync(sumPath, sum); }
   const closes = parseKlines(unzipSingle(bytes).toString('utf8'));
-  return {file: {symbol, date, url: zip, sha256: published, verified: true, rows: closes.size}, fetched, closes};
+  return {file: {symbol, date, url: zip, sha256: published, verified: true, matchesRecorded: recorded === undefined ? null : true,
+    rows: closes.size}, fetched, closes};
 }
 
 // The repricing, given the trades and a Binance close lookup (pure; research/diagnostics/variant-sim.test.mjs's
@@ -213,8 +235,13 @@ export function repriceAtVenue({trades, windows, coinbaseR, venue}) {
 
 export async function runCrossVenue(options = {}) {
   const {diagnostics = DEFAULTS.diagnostics, data = DEFAULTS.data, cache = DEFAULTS.cache, out = DEFAULTS.out,
-    report = DEFAULTS.report, offline = false, log = () => {}, fetcher} = options;
-  const diag = JSON.parse(readFileSync(join(REPOSITORY, diagnostics), 'utf8'));
+    report = DEFAULTS.report, published = DEFAULTS.published, offline = false, log = () => {}, fetcher} = options;
+  const diag = JSON.parse(readFileSync(resolve(REPOSITORY, diagnostics), 'utf8'));
+  // The published SHA-256 values the committed record keeps, read before anything is written.
+  const recorded = new Map();
+  if (published && existsSync(resolve(REPOSITORY, published)))
+    for (const f of JSON.parse(readFileSync(resolve(REPOSITORY, published), 'utf8')).files ?? [])
+      if (f.verified === true && /^[0-9a-f]{64}$/.test(f.sha256)) recorded.set(`${f.symbol} ${f.date}`, f.sha256);
   const trades = diag.trades.list.confirmation;
   const windows = diag.baseline.default.confirmation.perWindow.map(w => w.index);
   const coinbaseR = diag.baseline.default.confirmation.perWindow.map(w => w.r ?? NaN);
@@ -229,12 +256,14 @@ export async function runCrossVenue(options = {}) {
     .map(file => ({file, sha256: sha256(readFileSync(join(REPOSITORY, file)))}));
   const base = {format: FORMAT, source: SOURCE, host: HOST, code, tradeSetSha256: diag.trades.confirmationTradeSetSha256,
     alignment: 'A Coinbase candle stamped with its close time T is matched with the Binance kline that opens at T - 60 s.',
+    checksums: 'files[].sha256 is the SHA-256 Binance published beside each file (.CHECKSUM), checked against its bytes. ' +
+      'A later run checks every file against the value recorded here (matchesRecorded); an offline run requires one.',
     dates: needed.map(n => `${n.symbol} ${n.date}`)};
   const files = [], closes = Object.fromEntries(ASSETS.map(a => [a, new Map()]));
   let status = 'ran', reason = null;
   for (const n of needed) {
     try {
-      const got = await archive(n.symbol, n.date, join(REPOSITORY, cache), offline, fetcher);
+      const got = await archive(n.symbol, n.date, resolve(REPOSITORY, cache), offline, fetcher, recorded.get(`${n.symbol} ${n.date}`));
       files.push(got.file);
       for (const [time, close] of got.closes) closes[n.asset].set(time, close);
       log(`${n.symbol} ${n.date}: verified (${got.fetched ? 'fetched' : 'cache'})`);
@@ -279,10 +308,10 @@ export async function runCrossVenue(options = {}) {
   }
   const json = JSON.stringify(result, (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? null : value), 1) + '\n';
   const parsed = JSON.parse(json);
-  if (out) writeFileSync(join(REPOSITORY, out), json);
+  if (out) writeFileSync(resolve(REPOSITORY, out), json);
   if (report) {
     if (!crossVenueMatches(diag, parsed)) throw new Error('The cross-venue result does not match the diagnostics trade set');
-    writeFileSync(join(REPOSITORY, report), renderDiagnostics(diag, parsed));
+    writeFileSync(resolve(REPOSITORY, report), renderDiagnostics(diag, parsed));
   }
   return parsed;
 }
@@ -291,7 +320,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const argv = process.argv.slice(2), options = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--offline') { options.offline = true; continue; }
-    const key = {'--diagnostics': 'diagnostics', '--data': 'data', '--cache': 'cache', '--out': 'out', '--report': 'report'}[argv[i]];
+    const key = {'--diagnostics': 'diagnostics', '--data': 'data', '--cache': 'cache', '--out': 'out', '--report': 'report',
+      '--published': 'published'}[argv[i]];
     if (!key || argv[i + 1] === undefined) throw new Error(`Unknown or incomplete option: ${argv[i]}`);
     options[key] = argv[++i];
   }

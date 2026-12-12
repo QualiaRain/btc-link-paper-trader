@@ -3,12 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {deflateRawSync, crc32} from 'node:zlib';
 import {assertDateAllowed, archiveUrl, verifyChecksum, unzipSingle, parseKlines, repriceAtVenue, HOST, fetchBytes,
-  runCrossVenue, Unreachable} from './cross-venue.mjs';
+  runCrossVenue, Unreachable, Refused, archive} from './cross-venue.mjs';
 import {checkStore} from './run.mjs';
 import {reprice} from './repricer.mjs';
 import {FORMAT, SOURCE, manifestBounds} from '../dataset.mjs';
@@ -150,4 +150,46 @@ test('the cross-venue run records an outage or an offline cache miss as not run,
   const tampered = async url => ({ok: true, arrayBuffer: async () => (url.endsWith('.CHECKSUM')
     ? Buffer.from(`${'0'.repeat(64)}  ${url.split('/').at(-1).replace('.CHECKSUM', '')}\n`) : Buffer.from('not the file'))});
   await assert.rejects(runCrossVenue({...NO_FILES, fetcher: tampered}), /differs from the published/);
+});
+
+test('a redirect or an HTTP 3xx or 4xx reply is an error, thrown at once; only network failures and 5xx are outages', async () => {
+  const url = archiveUrl('LINKUSDT', '2024-04-12').zip;
+  for (const status of [301, 302, 307, 400, 403, 404]) {
+    let calls = 0;
+    const reply = async () => { calls++; return {ok: false, status}; };
+    await assert.rejects(fetchBytes(url, reply), error => error instanceof Refused && !(error instanceof Unreachable)
+      && new RegExp(`HTTP ${status}; refused, not an outage`).test(error.message), `status ${status}`);
+    assert.equal(calls, 1, `status ${status} is not retried`);
+  }
+  // fetch with redirect: 'error' (Node's undici) rejects a redirect this way.
+  let calls = 0;
+  const redirected = async () => { calls++; throw new TypeError('fetch failed', {cause: new Error('unexpected redirect')}); };
+  await assert.rejects(fetchBytes(url, redirected), error => error instanceof Refused && /a redirect; refused/.test(error.message));
+  assert.equal(calls, 1);
+  // A 403 in a run is thrown, not recorded as 'unreachable'.
+  await assert.rejects(runCrossVenue({...NO_FILES, fetcher: async () => ({ok: false, status: 403})}), /HTTP 403; refused, not an outage/);
+});
+
+test('the cache is checked against the published SHA-256 recorded in the committed record; offline, one is required', async () => {
+  // The committed record keeps the published SHA-256 of every file it read.
+  const committed = JSON.parse(readFileSync(new URL('../results/cross-venue.json', import.meta.url), 'utf8'));
+  assert.ok(committed.files.length > 0 && committed.files.every(f => /^[0-9a-f]{64}$/.test(f.sha256) && f.verified === true));
+  const dir = mkdtempSync(join(tmpdir(), 'diag-binance-'));
+  try {
+    const text = '1712946840000,15.1,15.2,15.0,15.05,10,1712946899999,150,3,5,75,0\n', bytes = zip(text);
+    const name = 'LINKUSDT-1m-2024-04-12.zip', digest = sha256(bytes);
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(join(dir, name), bytes); writeFileSync(join(dir, `${name}.CHECKSUM`), `${digest}  ${name}\n`);
+    const forbidden = async () => { throw new Error('offline runs must not fetch'); };
+    // The recorded value matches: read from the cache.
+    const ok = await archive('LINKUSDT', '2024-04-12', dir, true, forbidden, digest);
+    assert.deepEqual([ok.fetched, ok.file.sha256, ok.file.matchesRecorded, ok.closes.size], [false, digest, true, 1]);
+    // A cache that is consistent with its own .CHECKSUM but not with the recorded value is refused.
+    await assert.rejects(archive('LINKUSDT', '2024-04-12', dir, true, forbidden, 'f'.repeat(64)), /differs from the recorded published value/);
+    // Offline with nothing recorded: the cache could be checked only against itself, so it is refused.
+    await assert.rejects(archive('LINKUSDT', '2024-04-12', dir, true, forbidden, undefined), /only against itself; refused/);
+    // Online with nothing recorded (a first run): the cache's own published checksum is the check.
+    const first = await archive('LINKUSDT', '2024-04-12', dir, false, forbidden, undefined);
+    assert.equal(first.file.matchesRecorded, null);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });
