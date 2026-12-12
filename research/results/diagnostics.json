@@ -123,11 +123,11 @@
   "modules": [
    {
     "file": "research/diagnostics/run.mjs",
-    "sha256": "c77ff1473da6f2d6a18b72c167b90196ce3d4f397c76460652de631e0fde116d"
+    "sha256": "104e808f9c561913a964b8158013ca4e3382277c0af1c31cb6872fd0908b0a51"
    },
    {
     "file": "research/diagnostics/variant-sim.mjs",
-    "sha256": "69bc30e5b512fabac28e9b1f29c3cb7d885bb707f8e7c0bd193c5907759f1536"
+    "sha256": "1412a2005a8fc2db26f63bfb34c50acdca84b90aff9529f3a14ef6c90e2ecca3"
    },
    {
     "file": "research/diagnostics/repricer.mjs",
@@ -139,7 +139,7 @@
    },
    {
     "file": "research/diagnostics/render.mjs",
-    "sha256": "4d7b7644f342246bdaa646bbdd68f3bec33707cd760e1f4f41ab9c22ae65992e"
+    "sha256": "6384efa07ff5867602735312f2d6dee7345a48d3b822c0a5f873c47e2a6d57b1"
    },
    {
     "file": "research/fastsim.mjs",

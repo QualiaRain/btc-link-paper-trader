@@ -43,6 +43,8 @@ const table = (head, rows, align) => [row(head), row(head.map((_, i) => (align?.
 const grade = text => `*Evidence: ${text}.*`;
 // A summary heading says "survives" when the mean is above zero and p is below this. A reading, not a protocol rule.
 export const HOLDS_P = 0.05;
+// The summary says "concentrated" when the best trades make this share of the net or more. A reading, not a rule.
+export const CONCENTRATED_SHARE = 0.5;
 const span = set => `${set.perWindow[0].index} to ${set.perWindow.at(-1).index}`;
 
 export function renderDiagnostics(d, cross = null) {
@@ -96,13 +98,35 @@ export function renderDiagnostics(d, cross = null) {
   const holds = x => x.mean > 0 && x.p < HOLDS_P;
   const dflt = par.costs.default, widest = d.halfSpread.at(-1);
   const delayHolds = holds(lat.delay1Close.confirmation);
+  const retailUp = fees.retail.confirmation.mean > 0, widestUp = widest.confirmation.mean > 0;
   const costHeading = [holds(conf) ? 'Survives the default costs.' : 'Does not survive the default costs.',
-    !(fees.retail.confirmation.mean > 0) && !(widest.confirmation.mean > 0)
+    !retailUp && !widestUp
       ? `Does not survive wide spreads or entry-tier fees such as Coinbase Advanced's ${par.retailFeeBps} bps.`
-      : `Survives every spread and fee tried, up to ${widest.halfSpreadBps} bps half-spread and ${par.retailFeeBps} bps fee.`]
+      : retailUp && widestUp
+        ? `Survives every spread and fee tried, up to ${widest.halfSpreadBps} bps half-spread and ${par.retailFeeBps} bps fee.`
+        : `Above zero at ${widestUp ? `a ${widest.halfSpreadBps} bps half-spread` : `${par.retailFeeBps} bps per fill`} only, not at ` +
+          `${widestUp ? `${par.retailFeeBps} bps per fill` : `a ${widest.halfSpreadBps} bps half-spread`}.`]
     .join(' ');
   const phaseFails = ph.filter(x => !holds(x.confirmation)).length;
+  // The cross-venue heading: whether the same trades did worse at Binance closes, and on which premium days.
+  const venueLower = ex ? ex.summary.sameSpend.mean < ex.summary.coinbase.mean : false;
+  const premium = ex ? ex.premiumDays.days.map(x => ({...x, ...ex.byDay.find(y => y.date === x.date && y.asset === x.asset)}))
+    .map(x => ({...x, difference: x.coinbasePct - x.venuePct})) : [];
+  const premiumSign = premium.every(x => x.largestPremiumPct > 0) ? 'at a premium' : 'far from Binance';
+  const venueHeading = !ex ? 'Binance closes.'
+    : `${venueLower ? 'Lower' : 'Not lower'} at Binance closes${premium.length ? `; Coinbase traded ${premiumSign} on some trade days` : ''}.`;
+  const carrier = [...premium].sort((a, b) => b.difference - a.difference)[0];
+  const binanceBetter = premium.filter(x => x.difference < 0);
+  const premiumSum = ex ? ex.premiumDays.coinbasePct - ex.premiumDays.venuePct : 0;
   add('## Summary', '', grade('Inferred from the Measured sections below'), '',
+    `Each heading is a reading of the numbers, not a protocol rule. "Survives" means a mean above zero and p below ` +
+    `${HOLDS_P}. The cost heading reads the default costs that way, then the widest half-spread row ` +
+    `(${widest.halfSpreadBps} bps) and the ${par.retailFeeBps} bps fee row: "does not survive" there means both means ` +
+    `are at or below zero. "Concentrated" means the ${tc.summary.top.count} best trades make ` +
+    `${share(CONCENTRATED_SHARE)} or more of the net. "Depends on grid alignment" means at least one phase does not ` +
+    `survive. The cross-venue heading compares the same-spend mean at Binance with the recorded mean, and its premium ` +
+    `days are days on which Coinbase traded ${ex ? ex.premiumDays.thresholdPct : 7}% or more from Binance at some minute, ` +
+    'a line drawn after looking at the data.', '',
     `- **${delayHolds ? 'Survives' : 'Does not survive'} a one-minute delay.** Filling at the next minute's close ` +
     `gives ${pct(lat.delay1Close.confirmation.mean)} per window (p ${pv(lat.delay1Close.confirmation.p)}). A two-minute ` +
     `delay leaves ${pct(lat.delay2Close.confirmation.mean)} (p ${pv(lat.delay2Close.confirmation.p)}). As recorded: ` +
@@ -119,7 +143,7 @@ export function renderDiagnostics(d, cross = null) {
     `${pv(d.rangeLinked.confirmation.p)}). At ${par.retailFeeBps} bps per fill, the entry taker fee README quotes for ` +
     `Coinbase Advanced (Self-reported), the same trades return ${pct(fees.retail.confirmation.mean)} per window. Under ` +
     `the protocol's own mechanics, a fee of ${Math.min(...noTrades)} bps or more leaves no trade at all.`,
-    `- **${tc.summary.top.share >= 0.5 ? 'Concentrated.' : 'Not concentrated.'}** The ${tc.summary.top.count} best of ` +
+    `- **${tc.summary.top.share >= CONCENTRATED_SHARE ? 'Concentrated.' : 'Not concentrated.'}** The ${tc.summary.top.count} best of ` +
     `${tc.summary.trades} confirmation trades make ` +
     `${share(tc.summary.top.share)} of the net. ${tc.summary.byAsset.LINK.trades} of the ${tc.summary.trades} trades are ` +
     `LINK. Without the two best windows (${list(lo.leaveTop2.windows)}) the mean is ${pct(lo.leaveTop2.mean)} (p ` +
@@ -131,16 +155,23 @@ export function renderDiagnostics(d, cross = null) {
     `${words(ph.slice(1).map(x => pct(x.confirmation.mean)))} (p ${words(ph.slice(1).map(x => pv(x.confirmation.p)))}). ` +
     `Dropping the zero-volume rows also moves the grid, and gives ${pct(zv.asMissing.confirmation.mean)} (p ` +
     `${pv(zv.asMissing.confirmation.p)}).`,
-    ex ? `- **${ex.premiumDays.days.length ? 'Coinbase-only premiums.' : 'No Coinbase-only premium days.'}** At Binance (global, USDT pairs; not Binance.US) closes the same ${ex.perTrade.length} trades give ` +
+    ex ? `- **${venueHeading}** At Binance (global, USDT pairs; not Binance.US) closes the same ${ex.perTrade.length} trades give ` +
       `${pct(ex.summary.sameSpend.mean)} per window (p ${pv(ex.summary.sameSpend.p)}), or ${pct(ex.summary.replay.mean)} ` +
-      `(p ${pv(ex.summary.replay.p)}) with budgets recomputed from cash. Coinbase ` +
-      `${words([...new Set(ex.premiumDays.days.map(x => x.asset))])} traded up to ` +
-      `${words(ex.premiumDays.days.map(x => `${size(x.largestPremiumPct, 1)} (${x.date})`))} ` +
-      `${ex.premiumDays.days.every(x => x.largestPremiumPct > 0) ? 'above' : 'away from'} Binance. The ` +
-      `${ex.premiumDays.trades} trades on those days make ${pts(ex.premiumDays.coinbasePct)} points at Coinbase and ` +
-      `${pts(ex.premiumDays.venuePct)} at Binance: ${pts(ex.premiumDays.coinbasePct - ex.premiumDays.venuePct)} of the ` +
-      `${pts(ex.totals.coinbasePct - ex.totals.venuePct)}-point gap between the venues over all trades.`
-      : `- **Coinbase-only premiums.** Not measured in this record: ${c ? `the cross-venue check did not run (${c.reason})` : 'the cross-venue check has not been run for this trade set'}.`,
+      `(p ${pv(ex.summary.replay.p)}) with budgets recomputed from cash.` + (premium.length
+        ? ` On ${premium.length === 1 ? 'one trade day' : `${premium.length} trade days`} Coinbase ` +
+          `${words([...new Set(premium.map(x => x.asset))])} traded ${premiumSign} at some minute: up to ` +
+          `${words(premium.map(x => `${size(x.largestPremiumPct, 1)} (${x.date})`))}` +
+          `${premium.every(x => x.largestPremiumPct > 0) ? ' above Binance' : ''}. These are each day's largest gaps; at ` +
+          `the trades themselves the largest gaps were ${words(premium.map(x => pct(x.largestTradeGapPct, 2)))}. The ` +
+          `${ex.premiumDays.thresholdPct}% line that picks these days was drawn after looking at them. Their ` +
+          `${ex.premiumDays.trades} trades make ${pts(ex.premiumDays.coinbasePct)} points at Coinbase and ` +
+          `${pts(ex.premiumDays.venuePct)} at Binance: ${pts(premiumSum)} of the ` +
+          `${pts(ex.totals.coinbasePct - ex.totals.venuePct)}-point gap between the venues over all trades. The days pull ` +
+          `in different directions. ${carrier.date} alone carries ${pts(carrier.difference)} points` +
+          `${carrier.difference > premiumSum ? `, more than all ${premium.length} together` : ''}.` +
+          (binanceBetter.length ? ` Binance did better on ${words(binanceBetter.map(x => `${x.date}, by ${Math.abs(x.difference).toFixed(2)} points`))}.` : '')
+        : ` No trade day had Coinbase ${ex.premiumDays.thresholdPct}% or more from Binance at any minute.`)
+      : `- **Binance closes.** Not measured in this record: ${c ? `the cross-venue check did not run (${c.reason})` : 'the cross-venue check has not been run for this trade set'}.`,
     '');
 
   // ---- Held-out
@@ -192,8 +223,10 @@ export function renderDiagnostics(d, cross = null) {
         x.confirmation.skippedTrades + x.design.skippedTrades, pct(x.design.mean), pv(x.design.p)]), ['l']), '',
     'The buy test is the decision\'s own. Its trades are made k shared minutes later, in the engine\'s order: sell ' +
     'everything, size the budget from the cash, then BTC and LINK. If that minute is the window\'s last, or at or after ' +
-    'the next decision, the trades are not made. The close-out at the end of a window stays at the last close. This is ' +
-    'the one-minute delay of the held-out contract draft at commit cf6f877, for k frames. No engine checks it.', '');
+    'the next decision, the trades are not made. The close-out at the end of a window stays at the last close. The ' +
+    'one-minute case comes from the superseded held-out contract draft on the PR #11 branch (commit cf6f877). That ' +
+    'draft is not part of PR 15, which defines no delay. No engine checks it. "Trades not made" counts only decisions ' +
+    'that had something to trade: a held position or a passing buy test.', '');
 
   // ---- 3. Unreversed
   const un = d.unreversed.default;
@@ -319,7 +352,12 @@ export function renderDiagnostics(d, cross = null) {
       `${c.files.length} daily files (${words([...new Set(c.files.map(f => f.symbol))])}), every one checked against its ` +
       `published SHA-256 before it was read. Only the dates of the trades' entry and exit minutes were fetched; the latest ` +
       `is ${latest}. ${c.alignment} Binance quotes USDT and Coinbase USD; the repricing uses each trade's price ` +
-      `ratio, in which that level cancels. ${c.missingTrades} of ${c.perTrade.length} trades lack a Binance price.`, '',
+      `ratio, in which that level cancels. ${c.missingTrades} of ${c.perTrade.length} trades lack a Binance price.` +
+      (c.files.length && c.files.every(f => f.matchesRecorded === true)
+        ? ' This run also checked every file against the published SHA-256 recorded in the committed ' +
+          '`research/results/cross-venue.json`, so a rerun from a local cache is checked against what Binance published, ' +
+          'not only against the checksum file cached beside it.'
+        : ''), '',
       ...table(['Prices', 'Mean', 'p', 'Windows'],
         [['Coinbase closes (as recorded)', sm.coinbase], ['Binance closes, replayed account', sm.replay],
           ['Binance closes, each trade keeps its spend', sm.sameSpend]].map(([label, x]) => [label, pct(x.mean), pv(x.p), x.n]), ['l']), '',

@@ -5,7 +5,7 @@
  "code": [
   {
    "file": "research/diagnostics/cross-venue.mjs",
-   "sha256": "db261b41495e7caa728ddd8caeb42fad2bc2eda9f7e019d0f8eb9f359e85ccf1"
+   "sha256": "faa8d185d738d7084fafb64997b1f34760bebc374b6c7378cab45c6885749a51"
   },
   {
    "file": "research/diagnostics/repricer.mjs",
@@ -14,6 +14,7 @@
  ],
  "tradeSetSha256": "185a370dda1a321cdf0a3e655c9c6937cf4b47439f42fc9f4366467e18088c72",
  "alignment": "A Coinbase candle stamped with its close time T is matched with the Binance kline that opens at T - 60 s.",
+ "checksums": "files[].sha256 is the SHA-256 Binance published beside each file (.CHECKSUM), checked against its bytes. A later run checks every file against the value recorded here (matchesRecorded); an offline run requires one.",
  "dates": [
   "BTCUSDT 2024-01-03",
   "BTCUSDT 2024-01-09",
@@ -52,6 +53,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-01-03.zip",
    "sha256": "c61aa8a6012d7d9805e8e8f80b34b5d77e581a83993dd457ae12573f0cc1f73b",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -60,6 +62,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-01-09.zip",
    "sha256": "22d330d207cb85d6cab80eda9f954e41dac4138e574d7b7c135b8fc38762aad3",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -68,6 +71,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-04-13.zip",
    "sha256": "95d841fa7146d0563306132b7357583bfbf16a4a80dcc4e6598d5b2b4514fabd",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -76,6 +80,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-08-05.zip",
    "sha256": "42658cf9b1e2bf4d11c6888a597c7a4c9c2a59bbdac8556aacaf9e413a1a239a",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -84,6 +89,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-12-05.zip",
    "sha256": "f92e9b8fcdf55ae0cf647880715962752ffead5c4a9d73a4e77beaa90e441f53",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -92,6 +98,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2023-11-09.zip",
    "sha256": "9ff097e42ff1ab8084836a98cb96c8e2eda229c27d9651fb9df8ee7cbd508285",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -100,6 +107,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2023-12-11.zip",
    "sha256": "025891e2795f5243606e1b4032a509e9995b6fc719c1ad17c887968be2d5cbd5",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -108,6 +116,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-01-03.zip",
    "sha256": "c83cedac85161b2147a32f444bef7f7f5592575d3b9c1573fcf38fd0432bc47f",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -116,6 +125,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-02-28.zip",
    "sha256": "4b71bc1209e476b0ed8e6f1541b7cb87d4bbaa25df45046ca4ad34a3bf111f4b",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -124,6 +134,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-03-05.zip",
    "sha256": "4887d8f81d0a4b8a79a789a1bf1a1c781e4d3c365b820e7f2bb92b9b0271f2ff",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -132,6 +143,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-04-12.zip",
    "sha256": "0c27a1793d750cc7f4e86acb82e771d4530de9fd3a348c40e6c5ceff5c51b1ac",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -140,6 +152,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-04-13.zip",
    "sha256": "60202984d840c75a57e4c9a6d99665d9f2dfe2cae6e4d82265c97077e09efd02",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -148,6 +161,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-06-07.zip",
    "sha256": "b40b9a143c12043ef3c7c056aa6e70235ee9155aab81ebb0746375a4b9df0301",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -156,6 +170,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-06-18.zip",
    "sha256": "5b2b3439a4e9342f511b616052b77c8c05a53b5e1bd59f2cd63286506d7e337f",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -164,6 +179,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-07-05.zip",
    "sha256": "633d68328610c25c38f7fe4b21de2a16f1407ed26f9632db79d52ac916e211a7",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -172,6 +188,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-08-05.zip",
    "sha256": "8a8e2a3e3c190323d30d472c52adca567cb6ba653b6afbb496316377ee48b5b1",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -180,6 +197,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-09-04.zip",
    "sha256": "ea59ef311b17bac727157068ce4f38f4ef20916ecb57e45847e92200f924c7bf",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -188,6 +206,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-11-23.zip",
    "sha256": "e75cd18ef63232560ad36964c54a24f4601e999dc3485786b807429dc902dd01",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -196,6 +215,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-12-02.zip",
    "sha256": "1495b86705dcdd82391e86535cfd5feab81eb78fc2fb31a3a38e5c8289d419ec",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -204,6 +224,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-12-09.zip",
    "sha256": "32a4fbae356c2b21df117a9fd4e46d1545a3c972d08b99f456588395c64e4435",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -212,6 +233,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-01-20.zip",
    "sha256": "f3dd5f7841c89f3f426448a0319b1ebf7f16de7819fb40e6a604ad7d6b6be502",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -220,6 +242,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-02-03.zip",
    "sha256": "95524deccc44999fa54e019c4630d07aad99092045189969188259ed80c7f474",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -228,6 +251,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-02-12.zip",
    "sha256": "d3a62b5f1cb9f18d4e0143aa5af7c029814f51c9ec97863a6b8b93ef7478d871",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -236,6 +260,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-02-24.zip",
    "sha256": "53b4449c7c92a72a3de9e52912bdc9955d4b4b7a55115b71070bc60b66142aa5",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -244,6 +269,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-03-14.zip",
    "sha256": "9476e472f4bc0f882a36250577da7981ee19679bbcc2b2b78a3309da55bfeeaf",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -252,6 +278,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-04-07.zip",
    "sha256": "480a6d9c9de19d8b7102baa984dfc6f716d5a4c99cdb859dfd4c5892cf5059ce",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -260,6 +287,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-05-09.zip",
    "sha256": "30a216e3efcad3fd13d442023faf7a0f5c3d1c2713a44939f94ab0d79729d7db",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   },
   {
@@ -268,6 +296,7 @@
    "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-08-14.zip",
    "sha256": "3bc9bfc2ab5ec6da88e3f401a5103ab1a561bc2e04026fc3fcd34e31f54b6566",
    "verified": true,
+   "matchesRecorded": true,
    "rows": 1440
   }
  ],

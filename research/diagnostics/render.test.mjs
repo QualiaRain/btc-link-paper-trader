@@ -44,9 +44,15 @@ test('every section carries an evidence grade', () => {
 
 test('the summary says what the task asked it to, plainly', () => {
   const summary = sections(REPORT).get('Summary');
+  // The original list ended with 'Coinbase-only premiums.'. That heading was renamed (it claimed more than one other
+  // venue and a post-hoc 7% line can show), so the replacement list below names the new heading in its place; every
+  // other claim is unchanged.
+  // for (const claim of [..., 'Coinbase-only premiums.']) assert.ok(summary.includes(`**${claim}**`), claim);
   for (const claim of ['Survives a one-minute delay.',
     "Survives the default costs. Does not survive wide spreads or entry-tier fees such as Coinbase Advanced's 90 bps.",
-    'Concentrated.', 'Depends on grid alignment.', 'Coinbase-only premiums.']) assert.ok(summary.includes(`**${claim}**`), claim);
+    'Concentrated.', 'Depends on grid alignment.',
+    'Lower at Binance closes; Coinbase traded at a premium on some trade days.']) assert.ok(summary.includes(`**${claim}**`), claim);
+  assert.doesNotMatch(summary, /Coinbase-only/);
   // No spread was measured, so the summary says so and claims no "realistic" spread; the next open is not a delay.
   assert.match(summary, /No spread was measured on any venue; every half-spread here is an assumption\./);
   assert.doesNotMatch(summary, /realistic|retail fees/i);
@@ -96,7 +102,8 @@ test('without a cross-venue record for the same trades, or when the host was not
   const absent = renderDiagnostics(DIAG, null), other = renderDiagnostics(DIAG, {...CROSS, tradeSetSha256: 'another trade set'});
   for (const text of [absent, other]) {
     assert.match(sections(text).get('11. Cross-venue: Binance closes'), /^\*Evidence: none; this check has not been run for this trade set\.\*\n\nNot run in this record\./);
-    assert.match(sections(text).get('Summary'), /\*\*Coinbase-only premiums\.\*\* Not measured in this record/);
+    // Replaces the original assertion on the renamed heading, /\*\*Coinbase-only premiums\.\*\* Not measured in this record/.
+    assert.match(sections(text).get('Summary'), /\*\*Binance closes\.\*\* Not measured in this record/);
   }
   const down = renderDiagnostics(DIAG, {format: CROSS.format, source: CROSS.source, host: CROSS.host,
     tradeSetSha256: CROSS.tradeSetSha256, status: 'unreachable', reason: 'HTTP 403', files: []});
@@ -105,4 +112,37 @@ test('without a cross-venue record for the same trades, or when the host was not
     tradeSetSha256: CROSS.tradeSetSha256, status: 'not-cached', reason: 'x.zip: not in the cache and --offline was given', files: []});
   assert.match(sections(offline).get('11. Cross-venue: Binance closes'),
     /Not run: --offline was given and a needed file is not in the checked cache \(x\.zip: not in the cache and --offline was given\)\. Nothing from Binance enters this report\./);
+});
+
+test('the summary states each heading\'s threshold in one line, as a reading and not a protocol rule', () => {
+  const summary = sections(REPORT).get('Summary'), rule = summary.split('\n')[2];
+  assert.match(rule, /^Each heading is a reading of the numbers, not a protocol rule\./);
+  for (const part of [/"Survives" means a mean above zero and p below 0\.05\./, /widest half-spread row \(60 bps\) and the 90 bps fee row/,
+    /"Concentrated" means the 10 best trades make 50% or more of the net\./, /"Depends on grid alignment" means at least one phase does not survive\./,
+    /7% or more from Binance at some minute, a line drawn after looking at the data\./]) assert.match(rule, part);
+});
+
+test('the cross-venue summary says the 7% line was drawn after looking, and names the day that carries the gap and the day Binance did better', () => {
+  const line = sections(REPORT).get('Summary').split('\n').find(l => l.includes('at Binance closes'));
+  assert.match(line, /The 7% line that picks these days was drawn after looking at them\./);
+  assert.match(line, /2024-04-12 alone carries \+2\.43 points, more than all 3 together\./);
+  assert.match(line, /Binance did better on 2024-01-03, by 1\.17 points\./);
+  assert.match(line, /at the trades themselves the largest gaps were \+7\.48%, \+8\.98% and \+1\.96%/);
+  // The numbers behind those sentences, from the committed record.
+  const day = date => CROSS.byDay.find(x => x.date === date && x.asset === 'LINK');
+  assert.ok(day('2024-04-12').coinbasePct - day('2024-04-12').venuePct > CROSS.premiumDays.coinbasePct - CROSS.premiumDays.venuePct);
+  assert.ok(day('2024-01-03').coinbasePct - day('2024-01-03').venuePct < 0);
+});
+
+test('the delay is cited to the superseded contract draft on the PR #11 branch, not to an open PR', () => {
+  const delay = sections(REPORT).get('2. Delay');
+  assert.match(delay, /superseded held-out contract draft on the PR #11 branch \(commit cf6f877\)\. That draft is not part of PR 15/);
+  assert.doesNotMatch(REPORT, /contract draft at commit cf6f877/);
+});
+
+test('the cost heading is three-way: both wide rows down, both up, or mixed', () => {
+  const copy = JSON.parse(JSON.stringify(DIAG));
+  copy.halfSpread.at(-1).confirmation.mean = 0.1;
+  const summary = sections(renderDiagnostics(copy, null)).get('Summary');
+  assert.ok(summary.includes('**Survives the default costs. Above zero at a 60 bps half-spread only, not at 90 bps per fill.**'));
 });

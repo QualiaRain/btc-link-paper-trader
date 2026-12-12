@@ -22,11 +22,13 @@ The store's candle files have the record's SHA-256 in 138 of 138 asset-months. I
 
 *Evidence: Inferred from the Measured sections below.*
 
+Each heading is a reading of the numbers, not a protocol rule. "Survives" means a mean above zero and p below 0.05. The cost heading reads the default costs that way, then the widest half-spread row (60 bps) and the 90 bps fee row: "does not survive" there means both means are at or below zero. "Concentrated" means the 10 best trades make 50% or more of the net. "Depends on grid alignment" means at least one phase does not survive. The cross-venue heading compares the same-spend mean at Binance with the recorded mean, and its premium days are days on which Coinbase traded 7% or more from Binance at some minute, a line drawn after looking at the data.
+
 - **Survives a one-minute delay.** Filling at the next minute's close gives +0.776% per window (p 0.0070). A two-minute delay leaves +0.478% (p 0.0466). As recorded: +0.835% (p 0.0050). The next minute's open is the first price after the decision close, so it is close to an immediate fill, not a delay; it gives +0.798% (p 0.0061).
 - **Survives the default costs. Does not survive wide spreads or entry-tier fees such as Coinbase Advanced's 90 bps.** The record's own costs are 2 bps fee, 2 bps slippage and a 3 bps half-spread per fill (Self-reported: README's defaults for a retail Binance.US account). With the same trades, the confirmation mean falls to zero at a half-spread of 37.2 bps per fill, or at a fee of 36.2 bps per fill. No spread was measured on any venue; every half-spread here is an assumption. A half-spread of half the minute's high-low range (at least 3 bps), a pessimistic proxy (section 4), gives -0.914% (p 0.9992). At 90 bps per fill, the entry taker fee README quotes for Coinbase Advanced (Self-reported), the same trades return -1.279% per window. Under the protocol's own mechanics, a fee of 70 bps or more leaves no trade at all.
 - **Concentrated.** The 10 best of 58 confirmation trades make 90% of the net. 52 of the 58 trades are LINK. Without the two best windows (64, 59) the mean is +0.499% (p 0.0149). Episodes with a fall of 6% or more are 11 of 33 and make 74% of the P&L.
 - **Depends on grid alignment.** Starting the 5-minute decision grid 1, 2, 3 and 4 minutes later gives +0.708%, +0.037%, +0.417% and +0.750% (p 0.0234, 0.4520, 0.1428 and 0.0152). Dropping the zero-volume rows also moves the grid, and gives +0.617% (p 0.0295).
-- **Coinbase-only premiums.** At Binance (global, USDT pairs; not Binance.US) closes the same 58 trades give +0.661% per window (p 0.0168), or +0.657% (p 0.0175) with budgets recomputed from cash. Coinbase LINK traded up to 9.7% (2024-01-03), 10.2% (2024-04-12) and 15.6% (2025-02-03) above Binance. The 13 trades on those days make +3.77 points at Coinbase and +1.37 at Binance: +2.40 of the +4.18-point gap between the venues over all trades.
+- **Lower at Binance closes; Coinbase traded at a premium on some trade days.** At Binance (global, USDT pairs; not Binance.US) closes the same 58 trades give +0.661% per window (p 0.0168), or +0.657% (p 0.0175) with budgets recomputed from cash. On 3 trade days Coinbase LINK traded at a premium at some minute: up to 9.7% (2024-01-03), 10.2% (2024-04-12) and 15.6% (2025-02-03) above Binance. These are each day's largest gaps; at the trades themselves the largest gaps were +7.48%, +8.98% and +1.96%. The 7% line that picks these days was drawn after looking at them. Their 13 trades make +3.77 points at Coinbase and +1.37 at Binance: +2.40 of the +4.18-point gap between the venues over all trades. The days pull in different directions. 2024-04-12 alone carries +2.43 points, more than all 3 together. Binance did better on 2024-01-03, by 1.17 points.
 
 ## What this means for the held-out test (agent proposal)
 
@@ -67,7 +69,7 @@ At default costs the confirmation windows hold 58 round trips (52 LINK, 6 BTC) a
 | Next minute's open (1 frame) | +0.798% | 0.0061 | 116 | 0 | +1.537% | 0.0003 |
 | Close two minutes later (2 frames) | +0.478% | 0.0466 | 116 | 0 | +1.209% | 0.0083 |
 
-The buy test is the decision's own. Its trades are made k shared minutes later, in the engine's order: sell everything, size the budget from the cash, then BTC and LINK. If that minute is the window's last, or at or after the next decision, the trades are not made. The close-out at the end of a window stays at the last close. This is the one-minute delay of the held-out contract draft at commit cf6f877, for k frames. No engine checks it.
+The buy test is the decision's own. Its trades are made k shared minutes later, in the engine's order: sell everything, size the budget from the cash, then BTC and LINK. If that minute is the window's last, or at or after the next decision, the trades are not made. The close-out at the end of a window stays at the last close. The one-minute case comes from the superseded held-out contract draft on the PR #11 branch (commit cf6f877). That draft is not part of PR 15, which defines no delay. No engine checks it. "Trades not made" counts only decisions that had something to trade: a held position or a passing buy test.
 
 ## 3. The unreversed rule
 
@@ -234,7 +236,7 @@ An episode is a run of buys of one asset, each within 60 minutes of the previous
 
 *Evidence: Measured. Source: Binance spot one-minute klines, public daily archives at https://data.binance.vision (LINKUSDT, BTCUSDT), each file checked against its published SHA-256.*
 
-28 daily files (BTCUSDT and LINKUSDT), every one checked against its published SHA-256 before it was read. Only the dates of the trades' entry and exit minutes were fetched; the latest is 2025-08-14. A Coinbase candle stamped with its close time T is matched with the Binance kline that opens at T - 60 s. Binance quotes USDT and Coinbase USD; the repricing uses each trade's price ratio, in which that level cancels. 0 of 58 trades lack a Binance price.
+28 daily files (BTCUSDT and LINKUSDT), every one checked against its published SHA-256 before it was read. Only the dates of the trades' entry and exit minutes were fetched; the latest is 2025-08-14. A Coinbase candle stamped with its close time T is matched with the Binance kline that opens at T - 60 s. Binance quotes USDT and Coinbase USD; the repricing uses each trade's price ratio, in which that level cancels. 0 of 58 trades lack a Binance price. This run also checked every file against the published SHA-256 recorded in the committed `research/results/cross-venue.json`, so a rerun from a local cache is checked against what Binance published, not only against the checksum file cached beside it.
 
 | Prices | Mean | p | Windows |
 | --- | --: | --: | --: |
@@ -277,11 +279,11 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 
 - Candle store manifest SHA-256: `e8ee32c324ea78b5b8eeb1a5be28f8630d0b36127d044bb5b422249de5101576`; rows: BTC 3,022,560, LINK 3,022,560; candles from the one starting 2020-01-01T00:00:00.000Z to the one starting 2025-09-29T23:59:00.000Z (each stamped with its close, one minute later). Nothing at or after 2025-09-30T00:00Z starts a candle here.
 - Record read: `research/results/exploration.json`, made at commit 0a2a09f53502fd81a65c181783678ccf219d1dc2.
-- `research/diagnostics/run.mjs`: `c77ff1473da6f2d6a18b72c167b90196ce3d4f397c76460652de631e0fde116d`
-- `research/diagnostics/variant-sim.mjs`: `69bc30e5b512fabac28e9b1f29c3cb7d885bb707f8e7c0bd193c5907759f1536`
+- `research/diagnostics/run.mjs`: `104e808f9c561913a964b8158013ca4e3382277c0af1c31cb6872fd0908b0a51`
+- `research/diagnostics/variant-sim.mjs`: `1412a2005a8fc2db26f63bfb34c50acdca84b90aff9529f3a14ef6c90e2ecca3`
 - `research/diagnostics/repricer.mjs`: `2e494fd03cf854cd688a56c1b7ddad5de89dc3c166ae01e961551821a572a751`
 - `research/diagnostics/candles.mjs`: `f640f2aa9d173b300c08fc6810851ef9ea81e292f75df565ef10ee7d27b6608c`
-- `research/diagnostics/render.mjs`: `4d7b7644f342246bdaa646bbdd68f3bec33707cd760e1f4f41ab9c22ae65992e`
+- `research/diagnostics/render.mjs`: `6384efa07ff5867602735312f2d6dee7345a48d3b822c0a5f873c47e2a6d57b1`
 - `research/fastsim.mjs`: `b1bdb9d6f21c52d83036354511b1b51758466b98714cea7cb1a08794bc440e5e`
 - `research/windows.mjs`: `bc18d1386b67faa4214450837766f9b1cda669fbe17705b3f8563b4615aeeca8`
 - `research/stats.mjs`: `1efd57e66c28f4f30fb365b947c79388497fe4aa187998310f815139a3d46ead`
@@ -289,4 +291,4 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 - `research/settings.mjs`: `0933a34edb760dd2af1a906aacb04d3f98421b69c70e596f0d23f8a2b671350f`
 - `research/report.mjs`: `12f96e8d1b2a602e8f9ee6a758342798f744b02d6611769b333f7be13d64bddc`
 - `report-card.js`: `f62c313bbf27059875a2921f046706dda7700de226129efa9ca7e692ae36c3d7`
-- `research/diagnostics/cross-venue.mjs`: `db261b41495e7caa728ddd8caeb42fad2bc2eda9f7e019d0f8eb9f359e85ccf1`
+- `research/diagnostics/cross-venue.mjs`: `faa8d185d738d7084fafb64997b1f34760bebc374b6c7378cab45c6885749a51`
