@@ -1,8 +1,10 @@
 # Research: can any setting of this rule make money after costs?
 
-**Status: built, and checked on synthetic data only. The study has not been run. No result exists.**
-The environment it was built in cannot reach the exchange, so no exploration candle has been fetched. Nothing in
-this directory says that any rule makes or loses money on 2020 to 2025 prices.
+**Status: run on 2026-12-10. The record is [`RESULTS.md`](RESULTS.md) and
+[`results/exploration.json`](results/exploration.json).** It is exploration, not evidence. One of the 13,200
+settings, `R-h5-l10-b160-s0`, was labelled "confirmed and cost-robust", and the app's default setting lost on every
+valid window. See "Runs and records" below for how the run was recorded, a second run on another branch, and an
+independent reproduction.
 
 Simulated cash only. Nothing here places, models or prepares a real order.
 
@@ -27,8 +29,8 @@ node research/fetch-candles.mjs    # once; about 20,300 requests. Stop and resta
 node research/study.mjs            # about two minutes on four cores
 ```
 
-- The download is paced at four requests a second at most. Expect two to three hours. That figure is an estimate
-  from the request count: the fetcher has only ever talked to a local test server.
+- The download pauses at least 250 ms between requests in each of its two streams (BTC and LINK), so up to about
+  eight requests a second overall. A full download took about an hour on 2026-12-12.
 - Behind a proxy, Node's built-in `fetch` needs `NODE_USE_ENV_PROXY=1`.
 - `study.mjs` refuses to run unless every month from 2020-01 to 2025-09 is present for both assets and the code is
   committed. Each refusal names the option that overrides it, and an override is printed as the first line of the
@@ -49,8 +51,30 @@ node research/study.mjs            # about two minutes on four cores
   on data nobody has looked at. Not a finding by itself: the protocol measures how often its own tests pass with
   nothing to find, and under plausible conditions (good and bad months coming in streaks) that is several times
   more often than their stated level.
-- Once the study has been run, every day from 2020-01-01 to 2025-09-29 has been used to choose settings. A later
+- The study has now been run, so every day from 2020-01-01 to 2025-09-29 has been used to choose settings. A later
   contract must not draw its test windows from that range.
+
+## Runs and records
+
+- **The recorded run.** Started 2026-12-10T16:26:15Z on commit `0a2a09f` and merged in PR #13 as `RESULTS.md` and
+  `results/exploration.json`. The store had every month from 2020-01 to 2025-09 for both assets, with 20,300
+  receipts, all from the exchange.
+- **A second run, not on `main`.** Another session ran the study again at 2026-12-10T17:29:17Z on its own version of
+  the harness (commit `61e6be1`, with an earlier text of the protocol). That record is commit `6fbfbc3` on branch
+  `claude/inspiring-knuth-15bl7t`. It looked at the confirmation windows a second time, which the protocol meant to
+  happen once, and its record says "Deviations: none". It chose the same five nominees and reproduced every shared
+  number exactly. It cannot have changed the nominees, which are chosen on the design windows alone. Grade:
+  **Measured** (both records compared on 2026-12-12).
+- **Independent reproduction.** On 2026-12-12 the candle store was downloaded again from the exchange and the study
+  was rerun at `0a2a09f`. Every candle month's SHA-256 and every result matched the committed record. Only download
+  times, receipt hashes (which cover each response's raw bytes, so a fresh download changes them), timings, and the
+  deviations for the non-default data and output paths differed. Grade: **Measured.**
+- **Zero-volume rows.** The exchange returned a row for every minute, including 1,307 BTC rows and 80,696 LINK rows
+  with zero volume. Every one of these is flat: open, high, low and close are equal. They were kept as returned,
+  which is what the protocol and the code already did. The PR #13 description says J chose this before the run.
+  That is an agent's account, with no earlier record in the repository (**Self-reported**). The counts are
+  **Measured** (2026-12-12). Because a row came back for every minute, the 90% coverage floor never excluded a
+  window.
 
 ## What the bundled sample already says about costs
 
@@ -91,5 +115,5 @@ Every number below comes from synthetic prices or the bundled sample.
   candle store, and sentences about the tests that their committed measurement did not support. Each is recorded
   with its fix under "Amendments" in the protocol.
 
-What was not checked: the live exchange (rate limits, whether every 2020 to 2025 candle passes validation), and
-anything about real prices.
+What was not checked before the run: the live exchange, and anything about real prices. The run itself then
+downloaded every 2020 to 2025 candle and validated it, and the reproduction above did so again.
