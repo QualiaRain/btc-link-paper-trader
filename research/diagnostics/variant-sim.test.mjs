@@ -1,0 +1,271 @@
+// The answer sheet for research/diagnostics/variant-sim.mjs and research/diagnostics/repricer.mjs.
+//
+// 1. With every variant option off, the variant IS research/fastsim.mjs: the same result objects, bit for bit, on
+//    synthetic markets, for settings drawn from all five families (hold-through and stop losses included).
+// 2. The trade log changes nothing, and the repricer replays a logged run to the same final value exactly.
+// 3. Hand-computed synthetic cases for the delay, the next open, the extra and range-linked half-spreads, the phase
+//    offset and the repricer's fee and spread.
+//
+// Synthetic data only; nothing here reads the candle store. Simulated cash only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {MINUTE, ASSETS, prepareWindow, assertSeries} from '../windows.mjs';
+import * as committed from '../fastsim.mjs';
+import * as variant from './variant-sim.mjs';
+import {tradeGroups, reprice, breakEven} from './repricer.mjs';
+import {familySettings, FAMILIES, COSTS} from '../settings.mjs';
+import {mulberry32, syntheticMarket, sampleMarket} from '../synthetic.mjs';
+
+const START = Date.UTC(2022, 2, 1);
+const MARKETS = [
+  {name: 'bundled sample', market: sampleMarket()},
+  {name: 'light gaps', market: syntheticMarket({seed: 11, start: START, minutes: 4000,
+    BTC: {missing: 0.004, gapRate: 0.0005, longGapRate: 0}, LINK: {missing: 0.008, gapRate: 0.001, longGapRate: 0}})},
+  {name: 'heavy LINK gaps', market: syntheticMarket({seed: 22, start: START, minutes: 4000,
+    LINK: {missing: 0.12, gapRate: 0.012, gapMinutes: 25, longGapRate: 0.0006, longGapHours: 2}})},
+  {name: 'jumps and trends', market: syntheticMarket({seed: 33, start: START, minutes: 4000, correlation: 0.85,
+    BTC: {regimeDrift: 0.00015, jumpRate: 0.004, volatility: 0.002}, LINK: {regimeDrift: 0.0002, jumpRate: 0.006, volatility: 0.003}})},
+];
+const GRID = Object.fromEntries(FAMILIES.map(family => [family, familySettings(family)]));
+const COST_LIST = [COSTS.default, COSTS.fee10, COSTS.fee40, {feeBps: 0, slippageBps: 0, halfSpreadBps: 0}];
+
+// Random windows inside a market: a start minute and an end minute, both minute closes.
+function windowsOf(market, random, count) {
+  const first = Math.min(market.BTC.time[0], market.LINK.time[0]), last = Math.max(market.BTC.time.at(-1), market.LINK.time.at(-1));
+  const minutes = (last - first) / MINUTE, out = [];
+  for (let k = 0; k < count; k++) {
+    const start = first + Math.floor(random() * minutes * 0.6) * MINUTE;
+    const end = Math.min(last, start + (120 + Math.floor(random() * minutes * 0.6)) * MINUTE);
+    out.push({start, end});
+  }
+  return out;
+}
+// Settings from every family, half of them "lively" (short horizon, small buffer) so that runs trade.
+function settingsOf(random, count) {
+  const out = [];
+  for (let k = 0; k < count; k++) {
+    const family = FAMILIES[k % FAMILIES.length], grid = GRID[family];
+    const lively = grid.filter(s => s.bufferBps <= 20 && s.horizonMs <= 15 * MINUTE);
+    const pool = k % 2 && lively.length ? lively : grid;
+    out.push(pool[Math.floor(random() * pool.length)]);
+  }
+  return out;
+}
+
+test('all variant options off: the variant gives exactly what research/fastsim.mjs gives (all families, detail on and off)', () => {
+  const random = mulberry32(20261212);
+  let runs = 0, traded = 0, refused = 0;
+  for (const {name, market} of MARKETS) {
+    for (const window of windowsOf(market, random, 6)) {
+      const prepared = prepareWindow(market, window);
+      const settings = settingsOf(random, 30);
+      for (const [s, setting] of settings.entries()) {
+        const costs = COST_LIST[s % COST_LIST.length];
+        const plain = committed.simulate(market, prepared, setting, costs);
+        assert.deepEqual(variant.simulate(market, prepared, setting, costs), plain, `${name} ${setting.id}`);
+        assert.deepEqual(variant.simulate(market, prepared, setting, costs, {}), plain, `${name} ${setting.id} {}`);
+        assert.deepEqual(variant.simulate(market, prepared, setting, costs, {detail: true}),
+          committed.simulate(market, prepared, setting, costs, {detail: true}), `${name} ${setting.id} detail`);
+        // Explicit zero options are "off" too.
+        assert.deepEqual(variant.simulate(market, prepared, setting, costs,
+          {delayFrames: 0, fillPrice: 'close', extraHalfSpreadBps: 0, rangeHalfSpread: null, phaseMinutes: 0}), plain);
+        runs++; if (plain.valid && plain.fills) traded++; if (!plain.valid) refused++;
+      }
+      assert.deepEqual(variant.simulateGrid(market, prepared, settings, COSTS.default),
+        committed.simulateGrid(market, prepared, settings, COSTS.default), `${name} grid`);
+    }
+  }
+  // The comparison is only worth something if the cases trade and some are refused.
+  assert.ok(runs >= 600 && traded >= 150 && refused >= 1, `runs ${runs}, traded ${traded}, refused ${refused}`);
+});
+
+test('the trade log changes no number, and the repricer replays a logged run to the same final value exactly', () => {
+  const random = mulberry32(7);
+  let checked = 0, fills = 0;
+  for (const {market} of MARKETS) {
+    for (const window of windowsOf(market, random, 5)) {
+      const prepared = prepareWindow(market, window);
+      const settings = settingsOf(random, 40).filter(s => !s.holdThrough && s.stopLossBps === 0);
+      for (const [s, setting] of settings.entries()) {
+        const costs = COST_LIST[s % COST_LIST.length], trades = [];
+        const plain = committed.simulate(market, prepared, setting, costs);
+        const logged = variant.simulate(market, prepared, setting, costs, {trades});
+        if (!plain.valid) { assert.deepEqual(logged, plain); continue; }
+        const {variant: extra, ...rest} = logged;
+        assert.deepEqual(rest, plain, setting.id);
+        assert.deepEqual(extra, {skippedTrades: 0, scoreStart: prepared.scoreStart});
+        assert.equal(trades.length, plain.fills);
+        const closes = [prepared.close.BTC, prepared.close.LINK];
+        const replay = reprice(tradeGroups(trades, prepared.shared - 1), (a, i) => closes[a][i], costs);
+        assert.equal(replay.finalValue, plain.finalValue, `${setting.id}: replay ${replay.finalValue} vs ${plain.finalValue}`);
+        assert.equal(replay.fills, plain.fills);
+        // The round trips add up to the window's return (to rounding).
+        const net = replay.roundTrips.reduce((sum, t) => sum + (t.proceeds - t.spent), 0);
+        assert.ok(Math.abs(net - (plain.finalValue - 1000)) < 1e-9, `${net} vs ${plain.finalValue - 1000}`);
+        // Repricing at a wider half-spread equals the variant's extra half-spread on the same trades.
+        const extraBps = 17, wide = [];
+        const widened = variant.simulate(market, prepared, setting, costs, {extraHalfSpreadBps: extraBps, trades: wide});
+        const rewide = reprice(tradeGroups(trades, prepared.shared - 1), (a, i) => closes[a][i],
+          {...costs, halfSpreadBps: costs.halfSpreadBps + extraBps});
+        assert.equal(rewide.finalValue, widened.finalValue);
+        assert.equal(wide.length, trades.length, 'the extra half-spread does not change the trade set');
+        checked++; fills += plain.fills;
+      }
+    }
+  }
+  assert.ok(checked >= 100 && fills >= 500, `checked ${checked}, fills ${fills}`);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hand-computed cases. One window of 16 shared minutes (frames 0..15) after two warmup minutes. BTC stays at 100 so
+// it never buys. LINK falls at frame 5, so the reversed rule with a 5-minute horizon and a lookback of 1 buys LINK at
+// the decision on frame 5 and the next decision (frame 10) sells it. Decisions are at frames 0, 5 and 10; frame 15
+// is the last frame. Costs are the protocol default: fee 2, slippage 2, half-spread 3 bps.
+const T0 = Date.UTC(2023, 0, 2, 12, 0);
+const LINK = [10, 10, 10, 10, 10, 9.8, 9.9, 10, 10, 10, 10.2, 10.2, 10.2, 10.2, 10.2, 10.2];
+const SETTING = Object.freeze({horizonMs: 5 * MINUTE, lookback: 1, bufferBps: 0, stopLossBps: 0, reversal: true});
+const DEFAULT = COSTS.default;
+function handMarket(link = LINK, {skip = []} = {}) {
+  const times = [], btc = [], linkCloses = [];
+  for (let m = -2; m < link.length; m++) {
+    if (skip.includes(m)) continue;
+    times.push(T0 + m * MINUTE); btc.push(100); linkCloses.push(link[Math.max(0, m)]);
+  }
+  const series = closes => assertSeries({time: Float64Array.from(times), close: Float64Array.from(closes)});
+  return {BTC: series(btc), LINK: series(linkCloses)};
+}
+const WINDOW = {start: T0, end: T0 + (LINK.length - 1) * MINUTE};
+// One round trip of LINK: buy with the decision's budget (half of 1000) at entry price e with half-spread hIn, sell
+// at exit price x with half-spread hOut; fee f per fill, slippage 2 bps. Returns the final value.
+const roundTrip = (e, x, {hIn = 0.0003, hOut = 0.0003, f = 0.0002} = {}) =>
+  500 + (500 / (1 + f)) / (e * (1 + hIn) * 1.0002) * (x * (1 - hOut) * 0.9998) * (1 - f);
+const close = (actual, expected, label) =>
+  assert.ok(Math.abs(actual - expected) <= 1e-12 * expected, `${label}: ${actual} vs ${expected}`);
+
+test('hand case: the base run buys at the frame-5 close and sells at the frame-10 close', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW), trades = [];
+  assert.equal(prepared.shared, 16);
+  const run = variant.simulate(market, prepared, SETTING, DEFAULT, {trades});
+  assert.equal(run.decisions, 3);
+  assert.deepEqual(trades.map(t => [t.side, t.a, t.i, t.decision]), [['buy', 1, 5, 5], ['sell', 1, 10, 10]]);
+  close(run.finalValue, roundTrip(9.8, 10.2), 'base');
+  assert.equal(run.finalValue, committed.simulate(market, prepared, SETTING, DEFAULT).finalValue);
+});
+
+test('hand case: a delay of k frames fills at the close k shared frames later', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  for (const [k, entry, exit] of [[1, 9.9, 10.2], [2, 10, 10.2], [4, 10, 10.2]]) {
+    const trades = [], run = variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: k, trades});
+    assert.deepEqual(trades.map(t => [t.side, t.i, t.decision]), [['buy', 5 + k, 5], ['sell', 10 + k, 10]], `delay ${k}`);
+    close(run.finalValue, roundTrip(entry, exit), `delay ${k}`);
+    assert.equal(run.variant.skippedTrades, 0);
+  }
+  // Delay 5: the fill frame is the next decision frame (10), so the decision's trades are not made.
+  const none = variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: 5});
+  assert.deepEqual([none.fills, none.finalValue, none.variant.skippedTrades], [0, 1000, 1]);
+});
+
+test('hand case: a delayed decision whose fill frame is the last frame, or at the next decision after a gap, trades nothing', () => {
+  // LINK falls at frame 10 instead: the decision on frame 10 buys; with a delay of 5 its fill frame is frame 15,
+  // the window's last frame, so nothing is bought.
+  const late = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 9.8, 9.9, 10, 10, 10, 10];
+  const market = handMarket(late), prepared = prepareWindow(market, WINDOW);
+  assert.equal(committed.simulate(market, prepared, SETTING, DEFAULT).fills, 2);
+  const run = variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: 5});
+  assert.deepEqual([run.fills, run.finalValue, run.variant.skippedTrades], [0, 1000, 1]);
+  // Minutes 6 to 9 missing: frame 6 is minute 10, the next decision frame, so a one-frame delay skips the buy;
+  // the decision on minute 10 has nothing to sell and does not buy, so the run ends flat.
+  const gapped = handMarket(LINK, {skip: [6, 7, 8, 9]}), gp = prepareWindow(gapped, WINDOW);
+  assert.equal(gp.shared, 12);
+  const g = variant.simulate(gapped, gp, SETTING, DEFAULT, {delayFrames: 1});
+  assert.deepEqual([g.fills, g.finalValue, g.variant.skippedTrades], [0, 1000, 1]);
+});
+
+test('hand case: the next open fills a one-frame delay at the open of the fill frame; the close-out stays at the close', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  const rows = market.LINK.time.length, open = new Float64Array(rows).fill(1), flat = new Float64Array(market.BTC.time.length).fill(100);
+  // Row r of the series is frame r - 2 (two warmup rows). Frame 6 opens at 9.85, frame 11 at 10.15.
+  open[2 + 6] = 9.85; open[2 + 11] = 10.15;
+  const candles = {BTC: {open: flat, high: flat, low: flat}, LINK: {open, high: open, low: open}};
+  const trades = [], run = variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: 1, fillPrice: 'open', candles, trades});
+  assert.deepEqual(trades.map(t => [t.side, t.i]), [['buy', 6], ['sell', 11]]);
+  close(run.finalValue, roundTrip(9.85, 10.15), 'next open');
+  // A position still open at the completion frame is sold at that frame's close: LINK falls at frame 10, so the
+  // delayed buy fills at the open of frame 11 (9.7) and the close-out sells at the frame-15 close (10).
+  const late = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 9.8, 9.9, 10, 10, 10, 10];
+  const lm = handMarket(late), lp = prepareWindow(lm, WINDOW), lopen = new Float64Array(lm.LINK.time.length).fill(1);
+  lopen[2 + 11] = 9.7;
+  const lt = [], lr = variant.simulate(lm, lp, SETTING, DEFAULT, {delayFrames: 1, fillPrice: 'open', trades: lt,
+    candles: {BTC: candles.BTC, LINK: {open: lopen, high: lopen, low: lopen}}});
+  assert.deepEqual(lt.map(t => [t.side, t.i, t.decision]), [['buy', 11, 10], ['sell', 15, 15]]);
+  close(lr.finalValue, roundTrip(9.7, 10), 'close-out at the close');
+  assert.throws(() => variant.simulate(market, prepared, SETTING, DEFAULT, {fillPrice: 'open', candles}), /needs a delay/);
+});
+
+test('hand case: an extra half-spread widens every fill and leaves the buy test alone', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  const run = variant.simulate(market, prepared, SETTING, DEFAULT, {extraHalfSpreadBps: 17});
+  assert.equal(run.fills, 2);
+  close(run.finalValue, roundTrip(9.8, 10.2, {hIn: 0.002, hOut: 0.002}), 'half-spread 20 bps');
+  // 400 bps a side is more than the bounce: the same trades now lose.
+  const wide = variant.simulate(market, prepared, SETTING, DEFAULT, {extraHalfSpreadBps: 397});
+  assert.equal(wide.fills, 2);
+  close(wide.finalValue, roundTrip(9.8, 10.2, {hIn: 0.04, hOut: 0.04}), 'half-spread 400 bps');
+  assert.ok(wide.finalValue < 1000);
+});
+
+test('hand case: the range-linked half-spread is max(floor, (high - low) / (2 close)) of the fill minute', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  const rows = market.LINK.time.length, high = Float64Array.from(market.LINK.close), low = Float64Array.from(market.LINK.close);
+  high[2 + 5] = 9.9; low[2 + 5] = 9.7;          // entry minute: (9.9 - 9.7) / (2 x 9.8) = 102 bps
+  // exit minute: high = low, so the 3 bps floor applies
+  const flat = new Float64Array(market.BTC.time.length).fill(100);
+  const candles = {BTC: {open: flat, high: flat, low: flat}, LINK: {open: high, high, low}};
+  const run = variant.simulate(market, prepared, SETTING, DEFAULT, {rangeHalfSpread: {minBps: 3}, candles});
+  assert.equal(rows, 18);
+  close(run.finalValue, roundTrip(9.8, 10.2, {hIn: (9.9 - 9.7) / (2 * 9.8), hOut: 0.0003}), 'range-linked');
+});
+
+test('hand case: the phase offset replays the window from m minutes later, which moves the decision grid', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  // Phase 1: decisions at minutes 1, 6 and 11. At minute 6 LINK has risen from minute 5, so nothing is bought.
+  const one = variant.simulate(market, prepared, SETTING, DEFAULT, {phaseMinutes: 1});
+  assert.deepEqual([one.fills, one.finalValue, one.variant.scoreStart], [0, 1000, T0 + MINUTE]);
+  // Phase 5: the grid lands on minutes 5 and 10 again, so the trades and the final value are the base run's.
+  const five = variant.simulate(market, prepared, SETTING, DEFAULT, {phaseMinutes: 5});
+  assert.equal(five.finalValue, committed.simulate(market, prepared, SETTING, DEFAULT).finalValue);
+  assert.equal(five.fills, 2);
+});
+
+test('hand case: the repricer prices the same trades at another fee or half-spread', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW), trades = [];
+  variant.simulate(market, prepared, SETTING, DEFAULT, {trades});
+  const groups = tradeGroups(trades, prepared.shared - 1);
+  assert.deepEqual(groups, [{frame: 5, closeOut: false, sells: [], buys: [1]}, {frame: 10, closeOut: false, sells: [1], buys: []}]);
+  const mid = (a, i) => prepared.close[['BTC', 'LINK'][a]][i];
+  close(reprice(groups, mid, {...DEFAULT, feeBps: 50}).finalValue, roundTrip(9.8, 10.2, {f: 0.005}), 'fee 50');
+  close(reprice(groups, mid, {...DEFAULT, halfSpreadBps: 25}).finalValue, roundTrip(9.8, 10.2, {hIn: 0.0025, hOut: 0.0025}), 'half 25');
+  // Other prices (another venue's closes, say): the same trade set at 9.7 in and 10.3 out.
+  close(reprice(groups, (a, i) => (i === 5 ? 9.7 : 10.3), DEFAULT).finalValue, roundTrip(9.7, 10.3), 'other prices');
+  const trip = reprice(groups, mid, DEFAULT).roundTrips;
+  assert.deepEqual(trip.map(t => [t.a, t.entry, t.exit, t.spent]), [[1, 5, 10, 500]]);
+  // Break-even fee: the fee at which this round trip returns exactly the 1000 it started with.
+  const even = breakEven(f => reprice(groups, mid, {...DEFAULT, feeBps: f}).finalValue - 1000, 0, 500);
+  close(reprice(groups, mid, {...DEFAULT, feeBps: even.value}).finalValue, 1000, 'at break-even');
+  assert.ok(even.value > 150 && even.value < 200, `${even.value}`);
+  assert.throws(() => breakEven(x => x, 0, 1), /No sign change/);
+});
+
+test('the variants refuse what they do not define', () => {
+  const market = handMarket(), prepared = prepareWindow(market, WINDOW);
+  const hold = {...SETTING, holdThrough: true}, stop = {...SETTING, stopLossBps: 100};
+  assert.throws(() => variant.simulate(market, prepared, hold, DEFAULT, {delayFrames: 1}), /without hold-through and without a stop loss/);
+  assert.throws(() => variant.simulate(market, prepared, stop, DEFAULT, {extraHalfSpreadBps: 5}), /without hold-through and without a stop loss/);
+  assert.throws(() => variant.simulate(market, prepared, SETTING, DEFAULT, {delay: 1}), /Unknown option: delay/);
+  assert.throws(() => variant.simulate(market, prepared, SETTING, DEFAULT, {rangeHalfSpread: {minBps: 3}}), /need candles/);
+  assert.throws(() => variant.simulate(market, prepared, SETTING, DEFAULT, {delayFrames: -1}), /delayFrames/);
+  // Off, hold-through and stops still run, exactly as research/fastsim.mjs.
+  assert.deepEqual(variant.simulate(market, prepared, hold, DEFAULT), committed.simulate(market, prepared, hold, DEFAULT));
+  assert.deepEqual(variant.simulate(market, prepared, stop, DEFAULT), committed.simulate(market, prepared, stop, DEFAULT));
+  assert.ok(ASSETS.length === 2);
+});
