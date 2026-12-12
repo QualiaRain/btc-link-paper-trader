@@ -11,14 +11,20 @@ Every number below is from the exploration's confirmation windows 50 to 73 (data
 data already seen. None of them is evidence that the rule works.
 
 - **Measured:** computed by a script committed in this repository; the file is named beside the number.
-  `exploration.json` means `research/results/exploration.json` (written by `research/study.mjs`).
-  `amendment-values.json` means `research/results/holdout-r-amendment-values.json` (written by
-  `node research/heldout-r-amendment-values.mjs --data <exploration store> --write`). That script also reproduces
-  the recorded returns of all 24 windows exactly.
-- **Self-reported:** computed by agents' scratch scripts on 2026-12-12, each figure recomputed by a second agent.
-  Those scripts are not in this repository, so the figures cannot be checked from here. Reproduce one with a
-  committed script before relying on it.
+  - `exploration.json` means `research/results/exploration.json` (written by `research/study.mjs`).
+  - `amendment-values.json` means `research/results/holdout-r-amendment-values.json` (written by
+    `node research/heldout-r-amendment-values.mjs --data <exploration store> --write`).
+  - `stress-values.json` means `research/results/holdout-r-stress-values.json` (written by
+    `node research/heldout-r-stress-values.mjs --data <exploration store> --write`). Its simulator,
+    `research/fastsim-stress.mjs`, is `research/fastsim.mjs` with opt-in fill options. It is not engine-checked:
+    the engine has no delay and no per-minute fill price.
+  - Both scripts reproduce the recorded returns of all 24 windows exactly. Their store was fetched again on
+    2026-12-12, so its manifest hash differs from the exploration's (the manifest also records receipts and fetch
+    times). All 138 candle files match the exploration's byte for byte (`stress-values.json`).
 - **Inferred:** a reading of the numbers, not a computation.
+
+Some checks that agents ran in scratch scripts are not in this repository: placebos and a second venue. They are
+listed under "Not reproduced here", with no figures.
 
 ## Why change anything
 
@@ -39,16 +45,19 @@ p-value:
 - **FAILED:** unchanged.
 
 **Check 1: one-minute delay plus a 20 bps half-spread.** Decide at a frame exactly as now. Trade at the next shared
-frame, at its close, with a 20 bps half-spread in place of 3. Exploration values of the parts:
+frame, at its close, with a 20 bps half-spread in place of 3. J would need to pick one of two readings: the rule
+still decides at 3 bps and only the fills cost 20 (the same trades), or the rule also decides at 20 bps (fewer
+trades). Exploration values:
 
 | Run on windows 50 to 73 | Mean per window | p | Grade |
 |---|--:|--:|---|
 | As recorded | +0.835% | 0.0050 | Measured, `exploration.json` |
-| One-minute delay (close of the next shared frame) | +0.776% | 0.0070 | Self-reported |
-| Fill at the next minute's open | +0.799% | 0.0061 | Self-reported |
-| Two-minute delay | +0.478% | 0.0466 | Self-reported |
-| Same trades, fills at a 20 bps half-spread | +0.418% | 0.050 | Self-reported |
-| Delay and 20 bps together | not computed by any script here | | |
+| One-minute delay (close of the next shared frame) | +0.776% | 0.0070 | Measured, `stress-values.json` |
+| Fill at the next minute's open | +0.798% | 0.0061 | Measured, `stress-values.json` |
+| Two-minute delay | +0.478% | 0.0466 | Measured, `stress-values.json` |
+| Same trades, fills at a 20 bps half-spread | +0.418% | 0.0501 | Measured, `stress-values.json` |
+| Delay, then the same trades filled at a 20 bps half-spread | +0.359% | 0.0691 | Measured, `stress-values.json` |
+| Delay, with the rule deciding at a 20 bps half-spread (74 fills) | +0.504% | 0.0306 | Measured, `stress-values.json` |
 
 **Check 2: the phase average.** Rerun each valid window with the five-minute decision grid moved by 1, 2, 3 and 4
 minutes, and average the five returns per window. Measured, `amendment-values.json`:
@@ -61,51 +70,51 @@ minutes, and average the five returns per window. Measured, `amendment-values.js
 Only the grid the exploration happened to use clears the exploration's 0.01 bar. If the held-out result passes
 while the phase average is at or below zero, the pass rests on the grid's timing (Inferred).
 
-**Code it would need:** a delay option and a fill-price option in `research/fastsim.mjs`, off by default, with the
-default path unchanged and the exploration tests still passing; the phase loop in `research/heldout-r.mjs`. The
-engine has no delay, so check 1 would not be engine-checked. How much the tier lowers the chance of the top label
+**Code it would need:** `research/fastsim-stress.mjs` already computes check 1 for these diagnostics. To adopt it,
+the held-out run would have to call it and list it in its MODULES, and the phase loop would go into
+`research/heldout-r.mjs`. Check 1 would not be engine-checked. How much the tier lowers the chance of the top label
 is not computed here; `research/HOLDOUT_R_POWER.md` gives the chance for PASSED alone.
 
 ## A2. Fixed-trade fee lines at 40 and 90 bps (reported only)
 
 The drafted "At 40 bps fees" line reruns the rule at feeBps 40, so the fee changes which trades are taken.
-Exploration: +0.249% per window, p 0.1219 (Measured, `exploration.json`). Under those mechanics, fees of 70 bps and
-more give no fills at all (Self-reported), so a 90 bps line of that kind would always read zero.
+Exploration: +0.249% per window, p 0.1219 (Measured, `exploration.json`). Under those mechanics,
+fees of 70 bps and more give no fills at all (Measured, `stress-values.json`), so a 90 bps line of that kind would
+always read zero.
 
 Proposal: also report the default-cost trades held fixed and charged 40 and 90 bps per fill: mean, p and net
 dollars. Not part of any label. 90 bps is the Coinbase Advanced US entry taker fee in `README.md`.
 
 | Same trades, stressed | Exploration value | Grade |
 |---|---|---|
-| Fee per fill at which the mean reaches zero | about 36 bps | Self-reported |
-| 90 bps per fill | −1.28% per window | Self-reported |
-| Half-spread 3 / 10 / 20 / 30 / 40 bps | +0.835 / +0.663 / +0.418 / +0.174 / −0.068% (p 0.005 / 0.012 / 0.050 / 0.22 / 0.62) | Self-reported |
-| Half-spread = half the minute's high-low range, at least 3 bps | −0.914% (p 0.999) | Self-reported |
+| Fee per fill at which the mean reaches zero | about 36 bps | Measured, `stress-values.json` |
+| 40 bps per fill | −0.092% per window (p 0.660) | Measured, `stress-values.json` |
+| 90 bps per fill | −1.279% per window (p 0.9998) | Measured, `stress-values.json` |
+| Half-spread 3 / 10 / 20 / 30 / 40 bps | +0.835 / +0.663 / +0.418 / +0.174 / −0.068% (p 0.0050 / 0.0116 / 0.0501 / 0.224 / 0.619) | Measured, `stress-values.json` |
+| Half-spread = half the minute's high-low range, at least 3 bps | −0.914% (p 0.9992) | Measured, `stress-values.json` |
 
-## A3. Coinbase-premium reporting (reported only)
+## A3. Second-venue reporting (reported only)
 
 Report the same trades repriced at a second venue's minute closes, and list the held-out days when Coinbase LINK-USD
-traded well above that venue. Exploration (Self-reported; Binance archive files checked against their published
-SHA-256, and Kraken trades; nothing at or after 2025-09-30):
-
-- Same 58 round trips at Binance closes: +0.661% per window, p 0.0168. At Kraken: +0.530%, p 0.0406.
-- Coinbase-only LINK premiums peaking at 7 to 15% on 2024-01-03, 2024-04-12 and 2025-02-03 drive part of the result.
+traded well above that venue. An agent's scratch comparison on exploration data suggested that such days drive part
+of the result. That comparison and its data are not in this repository, so no figure is quoted here.
 
 This item would fetch a second venue's held-out data. That widens what is fetched, so it needs its own gate, its own
 range and J's approval of the venue before the freeze.
 
 ## A4. Episode count (reported only)
 
-Group buys into episodes (same asset, each buy within 60 minutes of the one before). Report the number of episodes,
-how many were positive, and the share of the net from falls deeper than 6%. A floor below which the record prints
-"too few episodes to read" is J's choice.
+Group buys into episodes (same asset, each buy within 60 minutes of that asset's previous buy). Report the number of
+episodes, how many were positive, and the share of the net from falls of 6% or more (the deepest fall over the
+lookback at an entry of the episode). A floor below which the record prints "too few episodes to read" is J's choice.
 
 | Exploration value | Grade |
 |---|---|
 | 116 fills (58 round trips); 7 windows with no fill | Measured, `exploration.json` and `amendment-values.json` |
-| 25 of 33 episodes positive | Self-reported |
-| Falls deeper than 6%: 11 episodes, 74% of the net | Self-reported |
-| Top 10 trades: 90% of the net | Self-reported |
+| 58 round trips: 52 LINK, 6 BTC | Measured, `stress-values.json` |
+| 25 of 33 episodes positive | Measured, `stress-values.json` |
+| Falls of 6% or more: 11 episodes, 74% of the net | Measured, `stress-values.json` |
+| Top 10 trades: 90% of the net | Measured, `stress-values.json` |
 | Without the two best windows (64, 59): mean +0.499%, p 0.0160 (0.0149 if they keep their places as invalid windows do) | Measured, `amendment-values.json` |
 
 ## A5. Window 13
@@ -116,6 +125,16 @@ contract on branch `claude/inspiring-knuth-15bl7t` excluded the window that hold
 it (as drafted); exclude it, which leaves one window fewer and the same 20-window minimum; or keep it and also report
 the result without it. No exploration value applies.
 
+## Not reproduced here
+
+Agents ran these in scratch scripts on 2026-12-12. Neither the scripts nor the second venue's data are in this
+repository, so nothing below is quoted as a figure or used in an argument. Each would need a committed script
+before anyone relies on it.
+
+- Placebos: buying after equally violent up minutes, after random minutes in the same crash episodes, and after any
+  drop of the same size.
+- A second venue: the same trades repriced at another venue's minute closes.
+
 ## The alternative: stop this line
 
 J may decide that waiting until 2027-08-04 for one look is not worth it.
@@ -124,20 +143,18 @@ For waiting:
 
 - On windows the search never touched: +0.835% per window, p 0.0050, against a 0.01 bar (Measured,
   `exploration.json`).
-- It holds up under a one-minute delay: +0.776%, p 0.0070 (Self-reported). The same rule not reversed loses:
+- The mean stays positive with a one-minute delay: +0.776%, p 0.0070 (Measured, `stress-values.json`). The same
+  rule not reversed loses:
   −0.217%, p 0.814 (Measured, `amendment-values.json`).
-- Equally violent up minutes, and random minutes in the same crash episodes, lose (Self-reported).
 - The test costs no money and one command.
 
 Against waiting:
 
-- The fill margin is thin: the same trades break even near 36 bps per fill, and lose 1.28% per window at 90 bps;
-  with a range-linked half-spread they lose 0.914% (all Self-reported).
+- The fill margin is thin: the same trades break even near 36 bps per fill, and lose 1.279% per window at 90 bps;
+  with a range-linked half-spread they lose 0.914% (Measured, `stress-values.json`).
 - It is fragile: with the grid moved by 2 minutes the mean is +0.037%, p 0.452, and without its two best windows
-  p is 0.0160 (Measured, `amendment-values.json`).
-- Part of it is a Coinbase-only premium: +0.661% at Binance, +0.530% at Kraken (Self-reported).
-- Buying any drop of the same size earns about half as much, p 0.12, which cannot be told apart from this rule
-  (Self-reported).
+  p is 0.0160 (Measured, `amendment-values.json`). The top 10 of 58 round trips make 90% of the net (Measured,
+  `stress-values.json`).
 - If the true gain is half the exploration's, 24 windows pass 32.9% (normal model) or 31.9% (resampled) of the time
   (Measured, `research/HOLDOUT_R_POWER.md`). A FAILED would then not tell "no gain" from "a gain too small to see"
   (Inferred).
