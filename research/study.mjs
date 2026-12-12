@@ -51,11 +51,12 @@ export const DEFAULTS = Object.freeze({data: DEFAULT_DIR, out: 'research/results
 const REPOSITORY = fileURLToPath(new URL('..', import.meta.url));
 // Every module that runs in a study, relative to the repository root (PROTOCOL.md, Simulation: "the SHA-256 of
 // every module that ran"). replay.js does not execute here: it is the text research/engine-run.mjs builds its
-// frames after, hashed so that the record names which text that was.
+// frames after, hashed so that the record names which text that was. research/heldout-gate.mjs runs because
+// research/dataset.mjs imports it (the gate on the held-out range; the exploration range does not use it).
 export const MODULES = Object.freeze(['research/study.mjs', 'research/study-worker.mjs', 'research/report.mjs',
   'research/fastsim.mjs', 'research/windows.mjs', 'research/settings.mjs', 'research/stats.mjs',
-  'research/dataset.mjs', 'research/engine-run.mjs', 'research/holdthrough-oracle.mjs', 'engine.js', 'replay.js',
-  'report-card.js']);
+  'research/dataset.mjs', 'research/heldout-gate.mjs', 'research/engine-run.mjs', 'research/holdthrough-oracle.mjs',
+  'engine.js', 'replay.js', 'report-card.js']);
 const PROTOCOL_FILE = 'research/PROTOCOL.md';
 // "The reference is the unmodified engine at commit 6f6b693": the SHA-256 of `git show 6f6b693:engine.js`.
 export const REFERENCE_ENGINE = Object.freeze({commit: '6f6b693',

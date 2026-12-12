@@ -12,9 +12,10 @@ import net from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, rangeMonths, readManifest,
-  storeCompleteness, explorationMonths} from './dataset.mjs';
+import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, publicManifest, rangeMonths, readManifest,
+  readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
+import {openHeldout} from './heldout-gate.mjs';
 import {protocolWindows, MINUTE, DAY} from './windows.mjs';
 import {syntheticMarket} from './synthetic.mjs';
 import {BAR, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf,
@@ -214,8 +215,9 @@ test('a run that starts writes its marker and its record in its own repository, 
 });
 
 test('fetching the held-out range: its own bounds, its own store, refused as the exploration store', async t => {
+  const {root} = fixtureRepo(t), access = openHeldout({purpose: 'fetch', root, now: RUN_AFTER + DAY});
   const dir = tmp(t), stub = await stubExchange(t);
-  const run = options => fetchCandles({dir, range: HELDOUT_R, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet,
+  const run = options => fetchCandles({dir, range: HELDOUT_R, access, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet,
     assets: ['BTC'], ...options});
   await assert.rejects(run({from: '2025-09-29', to: '2025-10-01'}), /before the held-out .* range/);
   await assert.rejects(run({from: '2027-08-01', to: '2027-08-05'}), /reaches the reserved range beyond the held-out/);
@@ -224,17 +226,66 @@ test('fetching the held-out range: its own bounds, its own store, refused as the
   const summary = await run({from: '2025-09-30', to: '2025-10-01'});
   assert.equal(summary.assets.BTC.rows, 1440);
   assert.ok(stub.requests.every(r => r.start >= HELDOUT_R.from && r.end < HELDOUT_R.to));
-  assert.deepEqual(readManifest(dir, HELDOUT_R).bounds, {from: '2025-09-30T00:00:00.000Z', to: '2027-08-04T00:00:00.000Z'});
+  assert.deepEqual(readManifest(dir, HELDOUT_R, access).bounds, {from: '2025-09-30T00:00:00.000Z', to: '2027-08-04T00:00:00.000Z'});
   // The same store read as the exploration's is refused, and the exploration fetcher refuses to write into it.
   assert.throws(() => readManifest(dir), /other bounds/);
   assert.throws(() => loadSeries(dir, 'BTC'), /other bounds/);
   await assert.rejects(fetchCandles({dir, baseUrl: stub.baseUrl, pauseMs: 0, log: quiet,
     assets: ['BTC'], from: '2025-09-01', to: '2025-09-02'}), /other bounds/);
-  const series = loadSeries(dir, 'BTC', {range: HELDOUT_R});
+  const series = loadSeries(dir, 'BTC', {range: HELDOUT_R, access});
   assert.equal(series.time.length, 1440);
   assert.equal(series.time[0], HELDOUT_R.from + MINUTE);
   // One day is not the whole range.
-  assert.equal(storeCompleteness(dir, HELDOUT_R).complete, false);
+  assert.equal(storeCompleteness(dir, HELDOUT_R, access).complete, false);
+});
+
+test('the library refuses the held-out range without the access openHeldout issues; the exploration range needs none', async t => {
+  const {root} = fixtureRepo(t), stub = await stubExchange(t), dir = tmp(t);
+  const access = openHeldout({purpose: 'fetch', root, now: RUN_AFTER + DAY});
+  assert.ok(Object.isFrozen(access));
+  assert.equal(access.test, true);                       // another repository and a given clock
+  assert.equal(access.purpose, 'fetch');
+  const day = {assets: ['BTC'], baseUrl: stub.baseUrl, pauseMs: 0, log: quiet};
+  await fetchCandles({dir, range: HELDOUT_R, access, from: '2025-09-30', to: '2025-10-01', ...day});
+  const requests = stub.requests.length, entry = readManifest(dir, HELDOUT_R, access).assets.BTC.months['2025-09'];
+  const refused = /refused without the access that openHeldout in research\/heldout-gate\.mjs issues/;
+  // No access, a copy of one (however exact), or a made-up one: every reader and the fetcher refuse.
+  for (const bad of [undefined, null, {...access}, Object.freeze({...access}), {purpose: 'fetch', test: false}]) {
+    assert.throws(() => readManifest(dir, HELDOUT_R, bad), refused);
+    assert.throws(() => readMonth(dir, 'BTC', '2025-09', entry, HELDOUT_R, bad), refused);
+    assert.throws(() => loadSeries(dir, 'BTC', {range: HELDOUT_R, access: bad}), refused);
+    assert.throws(() => storeCompleteness(dir, HELDOUT_R, bad), refused);
+    assert.throws(() => receiptsFromExchange(dir, HELDOUT_R, bad), refused);
+    assert.throws(() => receiptsSummary(dir, HELDOUT_R, bad), refused);
+    assert.throws(() => publicManifest(dir, HELDOUT_R, bad), refused);
+    await assert.rejects(fetchCandles({dir, range: HELDOUT_R, access: bad, from: '2025-10-01', to: '2025-10-02', ...day}), refused);
+  }
+  // The default exchange URL with no access: refused before any request.
+  await assert.rejects(fetchCandles({dir: tmp(t), range: HELDOUT_R, log: quiet, from: '2025-10-01', to: '2025-10-02'}), refused);
+  // An access opened for a run does not fetch. A test access does not fetch from the exchange, and reaches no
+  // directory inside this checkout.
+  const forRun = openHeldout({purpose: 'run', root, now: RUN_AFTER + DAY});
+  await assert.rejects(fetchCandles({dir, range: HELDOUT_R, access: forRun, from: '2025-10-01', to: '2025-10-02', ...day}),
+    /only with an access opened for a fetch/);
+  await assert.rejects(fetchCandles({dir: tmp(t), range: HELDOUT_R, access, log: quiet, from: '2025-10-01', to: '2025-10-02'}),
+    /a test access fetches from a loopback host only; refused: https:\/\/api\.exchange\.coinbase\.com/);
+  assert.throws(() => readManifest(join(ROOT, '.research-heldout-r'), HELDOUT_R, access), /lies inside this checkout/);
+  assert.throws(() => openHeldout({purpose: 'read', root, now: RUN_AFTER + DAY}), /purpose must be one of fetch, run/);
+  assert.equal(stub.requests.length, requests);
+  // With the access the readers work; the exploration range needs none and ignores one.
+  assert.equal(loadSeries(dir, 'BTC', {range: HELDOUT_R, access}).time.length, 1440);
+  assert.equal(readManifest(tmp(t)), null);
+  assert.equal(readManifest(tmp(t), EXPLORATION, null), null);
+});
+
+test('one gate for both: the commands refuse with exactly what openHeldout refuses with', async t => {
+  const {root} = fixtureRepo(t, {frozen: false});
+  for (const [purpose, command] of [['fetch', fetchCommand], ['run', runCommand]]) {
+    let expected;
+    try { openHeldout({purpose, root, now: TODAY}); } catch (error) { expected = error.message; }
+    assert.match(expected, new RegExp(`^${purpose} refused: too early.*not frozen`));
+    await assert.rejects(command({root, now: TODAY, log: quiet}), error => error.message === expected);
+  }
 });
 
 // A scaled-down copy of the test's windows (three windows of two days) on a synthetic market, so a whole run with

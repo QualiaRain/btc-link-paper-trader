@@ -6,7 +6,8 @@
 //   node research/heldout-r.mjs run     run the test once and write research/results/holdout-r.json and
 //                                       research/HOLDOUT_R_RESULTS.md
 //
-// Both refuse, before anything else happens, unless every gate holds (gates() below):
+// Both refuse, before anything else happens, unless every gate of research/heldout-gate.mjs holds (openHeldout,
+// the one function that also opens the HELDOUT_R range of research/dataset.mjs and research/fetch-candles.mjs):
 //   * the clock is at or after RUN_AFTER, an hour after the last candle of window 23 closes;
 //   * research/HOLDOUT_R.md says "Status: FROZEN" in its status line;
 //   * this module, every module the test runs and HOLDOUT_R.md itself are committed and unmodified.
@@ -18,27 +19,26 @@
 // k = 1 and the bar is 0.05. The label is "PASSED" exactly when the exploration's machinery would say "confirmed
 // and cost-robust" for this one nominee, and "FAILED" otherwise; HOLDOUT_R.md, "Pass rules", says why that is the
 // same rule. Data comes only from the HELDOUT_R range of research/dataset.mjs.
-import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
 import {ASSETS, MINUTE, DAY} from './windows.mjs';
 import {HELDOUT_R, loadSeries, publicManifest, receiptsFromExchange, receiptsSummary, sha256Hex, storeCompleteness,
   SOURCE} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
+import {MODULES, OUT, RULES_FILE, RUN_AFTER, openHeldout} from './heldout-gate.mjs';
 import {familySettings} from './settings.mjs';
 import {comparisonReturns, confirmNominees, exactCheck, prepareWindows, referenceFor} from './study.mjs';
 
-const REPOSITORY = fileURLToPath(new URL('..', import.meta.url));
 const iso = t => (Number.isFinite(t) ? new Date(t).toISOString() : null);
 
-export const RULES_FILE = 'research/HOLDOUT_R.md';
+// The gate's constants and pure checks, defined in research/heldout-gate.mjs, re-exported here as before.
+export {MODULES, OUT, RULES_FILE, RUN_AFTER};
+export {gates, rulesFrozen, uncommittedFiles} from './heldout-gate.mjs';
 export const SETTING_ID = 'R-h5-l10-b160-s0';
 export const SETTING = familySettings('R').find(s => s.id === SETTING_ID);
 if (!SETTING) throw new Error(`${SETTING_ID} is not a setting of research/settings.mjs`);
 export const DATA_DIR = '.research-heldout-r';
-export const OUT = Object.freeze({record: 'research/results/holdout-r.json', report: 'research/HOLDOUT_R_RESULTS.md',
-  started: 'research/results/holdout-r.started.json'});
 export const FORMAT = 'paper-trail-holdout-r-v1';
 export const BAR = 0.05;                 // one test, so no division by a count of nominees
 // research/windows.mjs PROTOCOL's fields, for these windows: 24 windows of 28 days from 2025-10-01, none of them a
@@ -46,48 +46,10 @@ export const BAR = 0.05;                 // one test, so no division by a count 
 export const HELDOUT_PROTOCOL = Object.freeze({from: Date.parse('2025-10-01T00:00:00Z'), windowDays: 28, windowCount: 24,
   designCount: 0, minSharedFraction: 0.9, minValidDesignWindows: 40, minValidConfirmationWindows: 20});
 // The last window ends at the close of 2027-08-03 23:59, i.e. HELDOUT_R.to; an hour later its candles are complete.
-export const RUN_AFTER = HELDOUT_R.to + 60 * MINUTE;
+if (RUN_AFTER !== HELDOUT_R.to + 60 * MINUTE)
+  throw new Error('RUN_AFTER of research/heldout-gate.mjs is not an hour after the end of the HELDOUT_R range');
 if (HELDOUT_PROTOCOL.from + HELDOUT_PROTOCOL.windowCount * HELDOUT_PROTOCOL.windowDays * DAY !== HELDOUT_R.to)
   throw new Error('HELDOUT_PROTOCOL and the HELDOUT_R range of research/dataset.mjs disagree on where the test ends');
-// Every file whose content decides the result. All must be committed and unmodified before a fetch or a run.
-export const MODULES = Object.freeze(['research/heldout-r.mjs', 'research/dataset.mjs', 'research/fetch-candles.mjs',
-  'research/study.mjs', 'research/study-worker.mjs', 'research/report.mjs', 'research/stats.mjs', 'research/fastsim.mjs',
-  'research/engine-run.mjs', 'research/windows.mjs', 'research/settings.mjs', 'research/holdthrough-oracle.mjs',
-  'engine.js', 'report-card.js', RULES_FILE]);
-
-// ---------------------------------------------------------------------------------------------------------------
-// Gates
-
-// "Status: FROZEN" in the status line, the first line that starts "> **Status:".
-export function rulesFrozen(text) {
-  const line = String(text).split('\n').find(l => l.startsWith('> **Status:'));
-  return Boolean(line) && /^> \*\*Status: FROZEN\b/.test(line);
-}
-
-// Which of MODULES are not committed, or differ from HEAD: [] when every one is committed and unmodified. With no
-// git, every file counts as not committed.
-export function uncommittedFiles(files = MODULES, cwd = REPOSITORY) {
-  try {
-    const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
-    const tracked = new Set(git('ls-files', '-z', '--', ...files).split('\0').filter(Boolean));
-    const changed = new Set(git('diff', '--name-only', '-z', 'HEAD', '--', ...files).split('\0').filter(Boolean));
-    return files.filter(file => !tracked.has(file) || changed.has(file));
-  } catch { return [...files]; }
-}
-
-// Every reason not to go ahead, [] when there is none. `facts` are read by the caller (or a test), so this is pure.
-export function gates({now, rulesText, uncommitted}) {
-  const problems = [];
-  if (!(Number.isFinite(now) && now >= RUN_AFTER))
-    problems.push(`too early: the test's data is complete from ${iso(RUN_AFTER)}, and it is ${iso(now) ?? 'an unknown time'}`);
-  if (!rulesFrozen(rulesText)) problems.push(`${RULES_FILE} is not frozen (its status line does not say "Status: FROZEN")`);
-  if (uncommitted.length) problems.push(`not committed or modified: ${uncommitted.join(', ')}`);
-  return problems;
-}
-
-function readGates(now, root = REPOSITORY) {
-  return gates({now, rulesText: readFileSync(join(root, RULES_FILE), 'utf8'), uncommitted: uncommittedFiles(MODULES, root)});
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // The test itself, on a market given as {BTC, LINK} series. Pure apart from its workers; no file is read or written.
@@ -171,44 +133,44 @@ function write(root, path, text) {
 // ---------------------------------------------------------------------------------------------------------------
 // Commands
 //
-// `root` (the repository) and the fetcher's `baseUrl`, `fetchImpl`, `pauseMs` and `backoffMs` exist for the tests,
-// which run both commands against a temporary repository and a loopback stub exchange. The command line passes none
-// of them: the real repository and the exchange.
+// `root` (the repository), `now` (the clock) and the fetcher's `baseUrl`, `fetchImpl`, `pauseMs` and `backoffMs` exist
+// for the tests, which run both commands against a temporary repository and a loopback stub exchange. The command
+// line passes none of them: the real repository, the real clock and the exchange. An access opened with a given
+// root or clock fetches from a loopback host only (research/heldout-gate.mjs).
 
 const FETCH_OPTIONS = ['baseUrl', 'fetchImpl', 'pauseMs', 'backoffMs'];
 
-export async function fetchCommand({root = REPOSITORY, now = Date.now(), log = console.error, ...options} = {}) {
+export async function fetchCommand({root, now, log = console.error, ...options} = {}) {
   const unknown = Object.keys(options).filter(key => !FETCH_OPTIONS.includes(key));
   if (unknown.length) throw new Error(`fetchCommand: unknown option ${unknown.join(', ')}`);
-  const problems = readGates(now, root);
-  if (problems.length) throw new Error(`fetch refused: ${problems.join('; ')}`);
-  return fetchCandles({range: HELDOUT_R, dir: join(root, DATA_DIR), log, ...options});
+  const access = openHeldout({purpose: 'fetch', root, now});
+  return fetchCandles({range: HELDOUT_R, access, dir: join(access.root, DATA_DIR), log, ...options});
 }
 
-export async function runCommand({root = REPOSITORY, now = Date.now(), workers = 4, log = console.error} = {}) {
-  const problems = readGates(now, root);
-  if (problems.length) throw new Error(`run refused: ${problems.join('; ')}`);
+export async function runCommand({root, now, workers = 4, log = console.error} = {}) {
+  const access = openHeldout({purpose: 'run', root, now});
+  root = access.root; now = access.now;
   for (const path of Object.values(OUT))
     if (existsSync(join(root, path)))
       throw new Error(`run refused: ${path} exists, so the test has already started once; it is never run again`);
   // The record's times follow the given clock (now, then the time elapsed since), so a test's record is dated by it.
   const began = Date.now(), clock = () => now + (Date.now() - began);
   const dir = join(root, DATA_DIR), rulesBytes = readFileSync(join(root, RULES_FILE));
-  const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
+  const commit = access.head;
   const base = {format: FORMAT, startedAt: new Date(now).toISOString(), rules: {file: RULES_FILE, sha256: sha256Hex(rulesBytes)},
     code: {commit, node: process.version,
       modules: MODULES.map(file => ({file, sha256: sha256Hex(readFileSync(join(root, file)))}))}};
   write(root, OUT.started, JSON.stringify(base, null, 2) + '\n');
   let record;
   try {
-    const store = storeCompleteness(dir, HELDOUT_R), receipts = receiptsFromExchange(dir, HELDOUT_R);
+    const store = storeCompleteness(dir, HELDOUT_R, access), receipts = receiptsFromExchange(dir, HELDOUT_R, access);
     if (!store.complete || !store.sourceIsExchange || receipts.elsewhere.length || store.source !== SOURCE)
       throw new Error(`the held-out store is not the complete exchange store (${store.problems.length} incomplete months, ` +
         `${receipts.elsewhere.length} months with receipts from elsewhere)`);
-    const market = Object.fromEntries(ASSETS.map(asset => [asset, loadSeries(dir, asset, {range: HELDOUT_R})]));
+    const market = Object.fromEntries(ASSETS.map(asset => [asset, loadSeries(dir, asset, {range: HELDOUT_R, access})]));
     const result = await evaluate({market, workers, onProgress: log});
-    record = {...base, finishedAt: new Date(clock()).toISOString(), data: {manifest: publicManifest(dir, HELDOUT_R),
-      receipts: receiptsSummary(dir, HELDOUT_R)}, ...result};
+    record = {...base, finishedAt: new Date(clock()).toISOString(), data: {manifest: publicManifest(dir, HELDOUT_R, access),
+      receipts: receiptsSummary(dir, HELDOUT_R, access)}, ...result};
   } catch (error) {
     record = {...base, finishedAt: new Date(clock()).toISOString(), label: 'INVALID', cause: error.message};
   }

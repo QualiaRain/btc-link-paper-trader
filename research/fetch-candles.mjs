@@ -4,7 +4,9 @@
 //
 // HARD GUARD. A candle bucket may be requested or stored only if
 //   EXPLORATION_FROM (2020-01-01T00:00:00Z) <= bucketStart < RESERVED_FROM (2025-09-30T00:00:00Z), the default range;
-//   research/heldout-r.mjs passes HELDOUT_R (research/dataset.mjs) instead, which no command-line flag can name.
+//   research/heldout-r.mjs passes HELDOUT_R (research/dataset.mjs) instead, which no command-line flag can name and
+//   which is refused without the access that openHeldout in research/heldout-gate.mjs issues once every gate of
+//   research/HOLDOUT_R.md holds.
 // The bounds are constants of research/dataset.mjs. No option, flag or environment variable moves them. They are
 // checked (1) on `from`/`to` before any request, (2) where every request URL is built, (3) on every row received
 // and (4) on every row written. A received row outside the bounds fails the month; none of that month is stored.
@@ -43,8 +45,8 @@ import {mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:f
 import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
-  manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
+import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, HELDOUT_R, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
+  checkStoreAccess, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
 
 export {SOURCE};                            // defined in dataset.mjs, where storeCompleteness compares it
 export const COINBASE_URL = 'https://api.exchange.coinbase.com';
@@ -133,8 +135,10 @@ const duration = ms => {
 // first failure, leaving every month completed so far in place.
 // `range` (code only; the command line below has no way to name it): EXPLORATION by default, or HELDOUT_R for
 // research/heldout-r.mjs, which gives its own directory. Only those two constants of research/dataset.mjs are
-// accepted, and every request, received row and stored row is checked against the one given.
-export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION,
+// accepted, and every request, received row and stored row is checked against the one given. HELDOUT_R also needs
+// `access`, opened for a fetch by research/heldout-gate.mjs openHeldout; a test access (another repository or a given
+// clock) may fetch from a loopback host only. All of this is checked before any request and any read.
+export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION, access = null,
   baseUrl = COINBASE_URL, pauseMs = 250, maxAttempts = 6, backoffMs = 500, timeoutMs = 15000,
   fetchImpl = globalThis.fetch, log = console.error} = {}) {
   // ---- the hard guard and every other refusal, before any request exists
@@ -159,9 +163,14 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
   if (!base.loopback && backoffMs < MIN_PUBLIC_WAIT_MS) throw new Error(`backoffMs below ${MIN_PUBLIC_WAIT_MS} is refused for the public exchange`);
   if (!within(timeoutMs, 0) || timeoutMs === 0) throw new Error(`timeoutMs must be a positive number of at most ${MAX_WAIT_MS} (5 minutes)`);
   if (typeof fetchImpl !== 'function' || typeof log !== 'function') throw new Error('fetchImpl and log must be functions');
+  checkStoreAccess(range, access, dir);
+  if (range === HELDOUT_R) {
+    if (access.purpose !== 'fetch') throw new Error('the held-out range is fetched only with an access opened for a fetch');
+    if (access.test && !base.loopback) throw new Error(`a test access fetches from a loopback host only; refused: ${baseUrl}`);
+  }
 
   // ---- plan: which months, which chunks, which are already complete
-  const manifest = readManifest(dir, range) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(range), assets: {}};
+  const manifest = readManifest(dir, range, access) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(range), assets: {}};
   if (manifest.source !== base.source) throw new Error(`${manifestPath(dir)} was fetched from "${manifest.source}"; refusing to mix it with "${base.source}"`);
   const months = planMonths(fromMs, toMs), todo = {}, note = {};
   for (const asset of assets) {
@@ -177,7 +186,7 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
         note[`${asset} ${plan.month}`] = ' (refetched: the manifest entry bound no receipts)';
         return true;
       }
-      try { readMonth(dir, asset, plan.month, entry, range); return false; }
+      try { readMonth(dir, asset, plan.month, entry, range, access); return false; }
       catch { note[`${asset} ${plan.month}`] = ' (refetched: the stored files did not match the manifest)'; return true; }
     });
     for (const plan of todo[asset]) for (const [start, end] of plan.chunks) candleUrl(base.origin, asset, start, end, range);
