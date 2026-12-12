@@ -7,7 +7,8 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {deflateRawSync, crc32} from 'node:zlib';
-import {assertDateAllowed, archiveUrl, verifyChecksum, unzipSingle, parseKlines, repriceAtVenue, HOST} from './cross-venue.mjs';
+import {assertDateAllowed, archiveUrl, verifyChecksum, unzipSingle, parseKlines, repriceAtVenue, HOST, fetchBytes,
+  runCrossVenue, Unreachable} from './cross-venue.mjs';
 import {checkStore} from './run.mjs';
 import {reprice} from './repricer.mjs';
 import {FORMAT, SOURCE, manifestBounds} from '../dataset.mjs';
@@ -117,4 +118,36 @@ test('run.mjs refuses a store that is not the complete exchange store, with no o
   // run.mjs and the candle reader never fetch: no network call in their source.
   for (const file of ['./run.mjs', './candles.mjs', './variant-sim.mjs', './repricer.mjs', './render.mjs'])
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), 'utf8'), /\bfetch\(|https?:\/\/|node:https?\b/, file);
+});
+
+// A cache folder that does not exist (relative to the repository), and no output files: nothing is read from or
+// written to disk except the committed diagnostics record. No real host is contacted; fetch is a stub.
+const NO_CACHE = 'research/diagnostics/.no-cache-for-tests';
+const NO_FILES = {cache: NO_CACHE, out: null, report: null};
+
+test('fetches refuse redirects and other hosts; an outage is Unreachable, not a crash', async () => {
+  const calls = [];
+  const down = async (url, init) => { calls.push([new URL(url).hostname, init.redirect]); throw new TypeError('fetch failed'); };
+  const url = archiveUrl('LINKUSDT', '2024-04-12').zip;
+  await assert.rejects(fetchBytes(url, down), error => error instanceof Unreachable && /fetch failed/.test(error.message));
+  assert.deepEqual(calls, [[HOST, 'error'], [HOST, 'error'], [HOST, 'error']]);
+  let called = false;
+  await assert.rejects(fetchBytes('https://example.org/x.zip', async () => { called = true; }), /not the archive host/);
+  assert.equal(called, false);
+});
+
+test('the cross-venue run records an outage or an offline cache miss as not run, and throws on a bad file', async () => {
+  const offline = await runCrossVenue({...NO_FILES, offline: true});
+  assert.equal(offline.status, 'not-cached');
+  assert.match(offline.reason, /not in the cache and --offline was given/);
+  assert.equal(offline.files.length, 0);
+  const forbidden = async () => { throw new Error('offline runs must not fetch'); };
+  await runCrossVenue({...NO_FILES, offline: true, fetcher: forbidden});
+  const down = await runCrossVenue({...NO_FILES, fetcher: async () => ({ok: false, status: 503})});
+  assert.equal(down.status, 'unreachable');
+  assert.match(down.reason, /^https:\/\/data\.binance\.vision\/.*: HTTP 503$/);
+  // A file whose bytes do not match its published SHA-256 is an error, not an outage.
+  const tampered = async url => ({ok: true, arrayBuffer: async () => (url.endsWith('.CHECKSUM')
+    ? Buffer.from(`${'0'.repeat(64)}  ${url.split('/').at(-1).replace('.CHECKSUM', '')}\n`) : Buffer.from('not the file'))});
+  await assert.rejects(runCrossVenue({...NO_FILES, fetcher: tampered}), /differs from the published/);
 });

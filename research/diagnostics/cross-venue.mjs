@@ -10,8 +10,11 @@
 // SHA-256 Binance publishes beside it (the .CHECKSUM file) before it is read, and kept in a git-ignored cache
 // folder; a cached file that still verifies is not fetched again. Hard limits, with no override: a date is refused
 // unless the whole day lies inside the exploration range [2020-01-01, 2025-09-30), and no other host is contacted.
-// With --offline nothing is fetched at all. If the host cannot be reached, the output says so and the report's
-// cross-venue section says the check did not run.
+// Redirects are refused (fetch with redirect: 'error'), so a reply from the archive host cannot send the request on to
+// another host. With --offline nothing is fetched at all; a needed file missing from the checked cache gives status
+// 'not-cached'. If the host cannot be reached, status is 'unreachable'. Either way the output says so and the report's
+// cross-venue section says the check did not run. Any other failure (a refused date or host, a file that fails its
+// SHA-256, CRC-32 or row checks) is thrown: it is an error, not an outage.
 //
 // Alignment: the store stamps a Coinbase candle with its close time T; a Binance kline is stamped with its open time,
 // so the Binance minute that closes at T is the kline that opens at T - 60 s. Binance quotes USDT, Coinbase USD;
@@ -110,29 +113,33 @@ export function parseKlines(text) {
   return closes;
 }
 
-async function fetchBytes(url) {
+// Only these two errors mean "the check did not run"; runCrossVenue rethrows every other error.
+export class Unreachable extends Error {}
+export class NotCached extends Error {}
+
+export async function fetchBytes(url, fetcher = globalThis.fetch) {
   if (new URL(url).hostname !== HOST) throw new Error('Refused: not the archive host');
   let last;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await fetch(url, {signal: AbortSignal.timeout(60000)});
+      const response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(60000)});
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return Buffer.from(await response.arrayBuffer());
     } catch (error) { last = error; }
   }
-  throw new Error(`${url}: ${last?.message ?? last}`);
+  throw new Unreachable(`${url}: ${last?.message ?? last}`);
 }
 
 // One symbol-day: from the cache when it verifies, else fetched (unless offline), verified, cached.
-async function archive(symbol, date, cache, offline) {
+export async function archive(symbol, date, cache, offline, fetcher) {
   const {zip, checksum, name} = archiveUrl(symbol, date);
   const zipPath = join(cache, name), sumPath = `${zipPath}.CHECKSUM`;
   let bytes = existsSync(zipPath) ? readFileSync(zipPath) : null, sum = existsSync(sumPath) ? readFileSync(sumPath, 'utf8') : null;
   let fetched = false;
   try { if (bytes && sum) verifyChecksum(bytes, sum, name); else throw new Error('not cached'); }
   catch {
-    if (offline) throw new Error(`${name}: not in the cache and --offline was given`);
-    [bytes, sum] = [await fetchBytes(zip), (await fetchBytes(checksum)).toString('utf8')];
+    if (offline) throw new NotCached(`${name}: not in the cache and --offline was given`);
+    [bytes, sum] = [await fetchBytes(zip, fetcher), (await fetchBytes(checksum, fetcher)).toString('utf8')];
     fetched = true;
   }
   const published = verifyChecksum(bytes, sum, name);
@@ -206,7 +213,7 @@ export function repriceAtVenue({trades, windows, coinbaseR, venue}) {
 
 export async function runCrossVenue(options = {}) {
   const {diagnostics = DEFAULTS.diagnostics, data = DEFAULTS.data, cache = DEFAULTS.cache, out = DEFAULTS.out,
-    report = DEFAULTS.report, offline = false, log = () => {}} = options;
+    report = DEFAULTS.report, offline = false, log = () => {}, fetcher} = options;
   const diag = JSON.parse(readFileSync(join(REPOSITORY, diagnostics), 'utf8'));
   const trades = diag.trades.list.confirmation;
   const windows = diag.baseline.default.confirmation.perWindow.map(w => w.index);
@@ -227,13 +234,13 @@ export async function runCrossVenue(options = {}) {
   let status = 'ran', reason = null;
   for (const n of needed) {
     try {
-      const got = await archive(n.symbol, n.date, join(REPOSITORY, cache), offline);
+      const got = await archive(n.symbol, n.date, join(REPOSITORY, cache), offline, fetcher);
       files.push(got.file);
       for (const [time, close] of got.closes) closes[n.asset].set(time, close);
       log(`${n.symbol} ${n.date}: verified (${got.fetched ? 'fetched' : 'cache'})`);
     } catch (error) {
-      if (/SHA-256|checksum|CRC|zip|kline/i.test(error.message)) throw error;   // a file that fails its check is an error, not an outage
-      status = 'unreachable'; reason = error.message;
+      if (!(error instanceof Unreachable || error instanceof NotCached)) throw error;   // an error, not an outage
+      status = error instanceof NotCached ? 'not-cached' : 'unreachable'; reason = error.message;
       log(`not reached: ${error.message}`);
       break;
     }

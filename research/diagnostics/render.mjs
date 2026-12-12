@@ -41,6 +41,8 @@ const words = xs => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', '
 const row = cells => `| ${cells.join(' | ')} |`;
 const table = (head, rows, align) => [row(head), row(head.map((_, i) => (align?.[i] === 'l' ? '---' : '--:'))), ...rows.map(row)];
 const grade = text => `*Evidence: ${text}.*`;
+// A summary heading says "survives" when the mean is above zero and p is below this. A reading, not a protocol rule.
+export const HOLDS_P = 0.05;
 const span = set => `${set.perWindow[0].index} to ${set.perWindow.at(-1).index}`;
 
 export function renderDiagnostics(d, cross = null) {
@@ -90,30 +92,46 @@ export function renderDiagnostics(d, cross = null) {
 
   // ---- Summary
   const deepShare = tc.episodes.deep.share, ex = c && c.status === 'ran' ? c : null;
+  // The headings are read from the numbers (HOLDS below), not fixed strings, so other numbers print other verdicts.
+  const holds = x => x.mean > 0 && x.p < HOLDS_P;
+  const dflt = par.costs.default, widest = d.halfSpread.at(-1);
+  const delayHolds = holds(lat.delay1Close.confirmation);
+  const costHeading = [holds(conf) ? 'Survives the default costs.' : 'Does not survive the default costs.',
+    !(fees.retail.confirmation.mean > 0) && !(widest.confirmation.mean > 0)
+      ? `Does not survive wide spreads or entry-tier fees such as Coinbase Advanced's ${par.retailFeeBps} bps.`
+      : `Survives every spread and fee tried, up to ${widest.halfSpreadBps} bps half-spread and ${par.retailFeeBps} bps fee.`]
+    .join(' ');
+  const phaseFails = ph.filter(x => !holds(x.confirmation)).length;
   add('## Summary', '', grade('Inferred from the Measured sections below'), '',
-    `- **Survives a one-minute delay.** Filling at the next minute's close gives ${pct(lat.delay1Close.confirmation.mean)} ` +
-    `per window (p ${pv(lat.delay1Close.confirmation.p)}). Filling at the next minute's open gives ` +
-    `${pct(lat.delay1Open.confirmation.mean)} (p ${pv(lat.delay1Open.confirmation.p)}). A two-minute delay leaves ` +
-    `${pct(lat.delay2Close.confirmation.mean)} (p ${pv(lat.delay2Close.confirmation.p)}). As recorded: ` +
-    `${pct(conf.mean)} (p ${pv(conf.p)}).`,
-    `- **Does not survive realistic spreads or retail fees.** With the same trades, the confirmation mean falls to zero ` +
-    `at a half-spread of ${bps(even.sameFrame.confirmation.halfSpreadBps)} bps per fill, or at a fee of ` +
-    `${bps(even.sameFrame.confirmation.feeBps)} bps per fill. A half-spread of half the minute's high-low range ` +
-    `(at least ${par.rangeHalfSpreadMinBps} bps) gives ${pct(d.rangeLinked.confirmation.mean)} (p ` +
+    `- **${delayHolds ? 'Survives' : 'Does not survive'} a one-minute delay.** Filling at the next minute's close ` +
+    `gives ${pct(lat.delay1Close.confirmation.mean)} per window (p ${pv(lat.delay1Close.confirmation.p)}). A two-minute ` +
+    `delay leaves ${pct(lat.delay2Close.confirmation.mean)} (p ${pv(lat.delay2Close.confirmation.p)}). As recorded: ` +
+    `${pct(conf.mean)} (p ${pv(conf.p)}). The next minute's open is the first price after the decision close, so it is ` +
+    `close to an immediate fill, not a delay; it gives ${pct(lat.delay1Open.confirmation.mean)} ` +
+    `(p ${pv(lat.delay1Open.confirmation.p)}).`,
+    `- **${costHeading}** The record's own costs are ${dflt.feeBps} bps fee, ${dflt.slippageBps} bps slippage and a ` +
+    `${dflt.halfSpreadBps} bps half-spread per fill (Self-reported: README's defaults for a retail Binance.US account). ` +
+    `With the same trades, the confirmation mean falls to zero at a half-spread of ` +
+    `${bps(even.sameFrame.confirmation.halfSpreadBps)} bps per fill, or at a fee of ` +
+    `${bps(even.sameFrame.confirmation.feeBps)} bps per fill. No spread was measured on any venue; every half-spread ` +
+    `here is an assumption. A half-spread of half the minute's high-low range (at least ${par.rangeHalfSpreadMinBps} bps), ` +
+    `a pessimistic proxy (section 4), gives ${pct(d.rangeLinked.confirmation.mean)} (p ` +
     `${pv(d.rangeLinked.confirmation.p)}). At ${par.retailFeeBps} bps per fill, the entry taker fee README quotes for ` +
-    `Coinbase Advanced, the same trades return ${pct(fees.retail.confirmation.mean)} per window. Under the protocol's own ` +
-    `mechanics, a fee of ${Math.min(...noTrades)} bps or more leaves no trade at all.`,
-    `- **Concentrated.** The ${tc.summary.top.count} best of ${tc.summary.trades} confirmation trades make ` +
+    `Coinbase Advanced (Self-reported), the same trades return ${pct(fees.retail.confirmation.mean)} per window. Under ` +
+    `the protocol's own mechanics, a fee of ${Math.min(...noTrades)} bps or more leaves no trade at all.`,
+    `- **${tc.summary.top.share >= 0.5 ? 'Concentrated.' : 'Not concentrated.'}** The ${tc.summary.top.count} best of ` +
+    `${tc.summary.trades} confirmation trades make ` +
     `${share(tc.summary.top.share)} of the net. ${tc.summary.byAsset.LINK.trades} of the ${tc.summary.trades} trades are ` +
     `LINK. Without the two best windows (${list(lo.leaveTop2.windows)}) the mean is ${pct(lo.leaveTop2.mean)} (p ` +
     `${pv(lo.leaveTop2.p)}). Episodes with a fall of ${size(par.deepFallPct, 0)} or more are ${tc.episodes.deep.count} ` +
     `of ${tc.episodes.count} and make ${share(deepShare)} of the P&L.`,
-    `- **Depends on grid alignment.** Starting the ${s.horizonMs / 60000}-minute decision grid ` +
+    `- **${phaseFails ? 'Depends on grid alignment.' : 'Holds at every grid phase.'}** Starting the ` +
+    `${s.horizonMs / 60000}-minute decision grid ` +
     `${words(ph.slice(1).map(x => String(x.phaseMinutes)))} minutes later gives ` +
     `${words(ph.slice(1).map(x => pct(x.confirmation.mean)))} (p ${words(ph.slice(1).map(x => pv(x.confirmation.p)))}). ` +
     `Dropping the zero-volume rows also moves the grid, and gives ${pct(zv.asMissing.confirmation.mean)} (p ` +
     `${pv(zv.asMissing.confirmation.p)}).`,
-    ex ? `- **Coinbase-only premiums.** At Binance closes the same ${ex.perTrade.length} trades give ` +
+    ex ? `- **${ex.premiumDays.days.length ? 'Coinbase-only premiums.' : 'No Coinbase-only premium days.'}** At Binance (global, USDT pairs; not Binance.US) closes the same ${ex.perTrade.length} trades give ` +
       `${pct(ex.summary.sameSpend.mean)} per window (p ${pv(ex.summary.sameSpend.p)}), or ${pct(ex.summary.replay.mean)} ` +
       `(p ${pv(ex.summary.replay.p)}) with budgets recomputed from cash. Coinbase ` +
       `${words([...new Set(ex.premiumDays.days.map(x => x.asset))])} traded up to ` +
@@ -140,7 +158,7 @@ export function renderDiagnostics(d, cross = null) {
     `the share of the net from the best trades; report the same trades at ${par.retailFeeBps} bps per fill. Whether any ` +
     'of them gates a label is part of the decision.', '',
     'What each course can and cannot show:', '',
-    '- A held-out pass at the modeled fills would show that closes after sharp falls kept bouncing within ' +
+    '- A held-out pass at the modeled fills would be consistent with closes after sharp falls bouncing within ' +
     `${s.horizonMs / 60000} minutes on new data. It would not show that those closes could be filled. On the ` +
     `confirmation windows the margin for that is a half-spread of about ${bps(even.sameFrame.confirmation.halfSpreadBps)} ` +
     `bps or a fee of about ${bps(even.sameFrame.confirmation.feeBps)} bps per fill.`,
@@ -291,7 +309,10 @@ export function renderDiagnostics(d, cross = null) {
       'for these trades.', '');
   } else if (c.status !== 'ran') {
     add(grade('none; the check did not run'), '',
-      `Not run: the host ${c.host} could not be reached (${c.reason}). Nothing from Binance enters this report.`, '');
+      c.status === 'not-cached'
+        ? `Not run: --offline was given and a needed file is not in the checked cache (${c.reason}). Nothing from Binance ` +
+          'enters this report.'
+        : `Not run: the host ${c.host} could not be reached (${c.reason}). Nothing from Binance enters this report.`, '');
   } else {
     const sm = c.summary, latest = c.files.map(f => f.date).sort().at(-1);
     add(grade(`Measured. Source: ${c.source}`), '',
@@ -323,7 +344,7 @@ export function renderDiagnostics(d, cross = null) {
       `${pts(c.totals.venuePct)}. The ${c.premiumDays.thresholdPct}% line was drawn after looking at these days.`, '');
   }
 
-  add('## Conventions', '', grade('Self-reported: definitions of these scripts'), '',
+  add('## Conventions', '', grade('Measured: the definitions the scripts in this commit use, read from their code; not findings'), '',
     `- p: ${d.conventions.pValue}`,
     `- Windows: ${d.conventions.invalidWindows}`,
     `- Trade P&L: ${d.conventions.tradePnl}`,

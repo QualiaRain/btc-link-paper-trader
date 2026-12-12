@@ -5,7 +5,7 @@
  "code": [
   {
    "file": "research/diagnostics/cross-venue.mjs",
-   "sha256": "66f040b3507e90ba673718bcd4c27afda5ea78692c07a21c490212c16505e203"
+   "sha256": "db261b41495e7caa728ddd8caeb42fad2bc2eda9f7e019d0f8eb9f359e85ccf1"
   },
   {
    "file": "research/diagnostics/repricer.mjs",

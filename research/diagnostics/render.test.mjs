@@ -44,8 +44,30 @@ test('every section carries an evidence grade', () => {
 
 test('the summary says what the task asked it to, plainly', () => {
   const summary = sections(REPORT).get('Summary');
-  for (const claim of ['Survives a one-minute delay.', 'Does not survive realistic spreads or retail fees.', 'Concentrated.',
-    'Depends on grid alignment.', 'Coinbase-only premiums.']) assert.ok(summary.includes(`**${claim}**`), claim);
+  for (const claim of ['Survives a one-minute delay.',
+    "Survives the default costs. Does not survive wide spreads or entry-tier fees such as Coinbase Advanced's 90 bps.",
+    'Concentrated.', 'Depends on grid alignment.', 'Coinbase-only premiums.']) assert.ok(summary.includes(`**${claim}**`), claim);
+  // No spread was measured, so the summary says so and claims no "realistic" spread; the next open is not a delay.
+  assert.match(summary, /No spread was measured on any venue; every half-spread here is an assumption\./);
+  assert.doesNotMatch(summary, /realistic|retail fees/i);
+  const delay = summary.split('\n').find(line => line.includes('a one-minute delay.**'));
+  assert.match(delay, /next minute's open is the first price after the decision close, so it is close to an immediate fill, not a delay/);
+  assert.match(summary, /At Binance \(global, USDT pairs; not Binance\.US\) closes/);
+});
+
+test('the summary headings are read from the numbers, not fixed', () => {
+  const copy = JSON.parse(JSON.stringify(DIAG));
+  copy.latency.delay1Close.confirmation.p = 0.5;
+  copy.fees.retail.confirmation.mean = 0.1;
+  copy.halfSpread.at(-1).confirmation.mean = 0.1;
+  copy.trades.confirmation.summary.top.share = 0.3;
+  for (const x of copy.phases.byPhase) x.confirmation.p = 0.001;
+  const summary = sections(renderDiagnostics(copy, null)).get('Summary');
+  for (const claim of ['Does not survive a one-minute delay.',
+    'Survives the default costs. Survives every spread and fee tried, up to 60 bps half-spread and 90 bps fee.',
+    'Not concentrated.', 'Holds at every grid phase.']) assert.ok(summary.includes(`**${claim}**`), claim);
+  copy.baseline.default.confirmation.p = 0.2;
+  assert.match(sections(renderDiagnostics(copy, null)).get('Summary'), /\*\*Does not survive the default costs\./);
 });
 
 test('the held-out section is an agent proposal that states the decision without making it', () => {
@@ -79,4 +101,8 @@ test('without a cross-venue record for the same trades, or when the host was not
   const down = renderDiagnostics(DIAG, {format: CROSS.format, source: CROSS.source, host: CROSS.host,
     tradeSetSha256: CROSS.tradeSetSha256, status: 'unreachable', reason: 'HTTP 403', files: []});
   assert.match(sections(down).get('11. Cross-venue: Binance closes'), /could not be reached \(HTTP 403\)\. Nothing from Binance enters this report\./);
+  const offline = renderDiagnostics(DIAG, {format: CROSS.format, source: CROSS.source, host: CROSS.host,
+    tradeSetSha256: CROSS.tradeSetSha256, status: 'not-cached', reason: 'x.zip: not in the cache and --offline was given', files: []});
+  assert.match(sections(offline).get('11. Cross-venue: Binance closes'),
+    /Not run: --offline was given and a needed file is not in the checked cache \(x\.zip: not in the cache and --offline was given\)\. Nothing from Binance enters this report\./);
 });

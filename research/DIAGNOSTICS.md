@@ -22,11 +22,11 @@ The store's candle files have the record's SHA-256 in 138 of 138 asset-months. I
 
 *Evidence: Inferred from the Measured sections below.*
 
-- **Survives a one-minute delay.** Filling at the next minute's close gives +0.776% per window (p 0.0070). Filling at the next minute's open gives +0.798% (p 0.0061). A two-minute delay leaves +0.478% (p 0.0466). As recorded: +0.835% (p 0.0050).
-- **Does not survive realistic spreads or retail fees.** With the same trades, the confirmation mean falls to zero at a half-spread of 37.2 bps per fill, or at a fee of 36.2 bps per fill. A half-spread of half the minute's high-low range (at least 3 bps) gives -0.914% (p 0.9992). At 90 bps per fill, the entry taker fee README quotes for Coinbase Advanced, the same trades return -1.279% per window. Under the protocol's own mechanics, a fee of 70 bps or more leaves no trade at all.
+- **Survives a one-minute delay.** Filling at the next minute's close gives +0.776% per window (p 0.0070). A two-minute delay leaves +0.478% (p 0.0466). As recorded: +0.835% (p 0.0050). The next minute's open is the first price after the decision close, so it is close to an immediate fill, not a delay; it gives +0.798% (p 0.0061).
+- **Survives the default costs. Does not survive wide spreads or entry-tier fees such as Coinbase Advanced's 90 bps.** The record's own costs are 2 bps fee, 2 bps slippage and a 3 bps half-spread per fill (Self-reported: README's defaults for a retail Binance.US account). With the same trades, the confirmation mean falls to zero at a half-spread of 37.2 bps per fill, or at a fee of 36.2 bps per fill. No spread was measured on any venue; every half-spread here is an assumption. A half-spread of half the minute's high-low range (at least 3 bps), a pessimistic proxy (section 4), gives -0.914% (p 0.9992). At 90 bps per fill, the entry taker fee README quotes for Coinbase Advanced (Self-reported), the same trades return -1.279% per window. Under the protocol's own mechanics, a fee of 70 bps or more leaves no trade at all.
 - **Concentrated.** The 10 best of 58 confirmation trades make 90% of the net. 52 of the 58 trades are LINK. Without the two best windows (64, 59) the mean is +0.499% (p 0.0149). Episodes with a fall of 6% or more are 11 of 33 and make 74% of the P&L.
 - **Depends on grid alignment.** Starting the 5-minute decision grid 1, 2, 3 and 4 minutes later gives +0.708%, +0.037%, +0.417% and +0.750% (p 0.0234, 0.4520, 0.1428 and 0.0152). Dropping the zero-volume rows also moves the grid, and gives +0.617% (p 0.0295).
-- **Coinbase-only premiums.** At Binance closes the same 58 trades give +0.661% per window (p 0.0168), or +0.657% (p 0.0175) with budgets recomputed from cash. Coinbase LINK traded up to 9.7% (2024-01-03), 10.2% (2024-04-12) and 15.6% (2025-02-03) above Binance. The 13 trades on those days make +3.77 points at Coinbase and +1.37 at Binance: +2.40 of the +4.18-point gap between the venues over all trades.
+- **Coinbase-only premiums.** At Binance (global, USDT pairs; not Binance.US) closes the same 58 trades give +0.661% per window (p 0.0168), or +0.657% (p 0.0175) with budgets recomputed from cash. Coinbase LINK traded up to 9.7% (2024-01-03), 10.2% (2024-04-12) and 15.6% (2025-02-03) above Binance. The 13 trades on those days make +3.77 points at Coinbase and +1.37 at Binance: +2.40 of the +4.18-point gap between the venues over all trades.
 
 ## What this means for the held-out test (agent proposal)
 
@@ -39,7 +39,7 @@ The record's label stands whatever J chooses. These diagnostics cannot change it
 
 What each course can and cannot show:
 
-- A held-out pass at the modeled fills would show that closes after sharp falls kept bouncing within 5 minutes on new data. It would not show that those closes could be filled. On the confirmation windows the margin for that is a half-spread of about 37.2 bps or a fee of about 36.2 bps per fill.
+- A held-out pass at the modeled fills would be consistent with closes after sharp falls bouncing within 5 minutes on new data. It would not show that those closes could be filled. On the confirmation windows the margin for that is a half-spread of about 37.2 bps or a fee of about 36.2 bps per fill.
 - At 90 bps per fill (Self-reported: README's Coinbase Advanced entry taker fee), the same trades lose 1.279% per window on the confirmation windows. A held-out pass would not change that arithmetic.
 - On the confirmation windows the result moved with the grid's phase (+0.835%, +0.708%, +0.037%, +0.417% and +0.750% for phases 0 to 4). A single held-out run reads one phase.
 - Stopping leaves the held-out period unopened for a later pre-registered question. It also leaves open whether the bounce holds on new data. Running spends that period on this setting.
@@ -263,7 +263,7 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 
 ## Conventions
 
-*Evidence: Self-reported: definitions of these scripts.*
+*Evidence: Measured: the definitions the scripts in this commit use, read from their code; not findings.*
 
 - p: research/stats.mjs confirmationP (the study's confirmation p-value: the larger of Student's t and the studentized resample on the score T, 10,000 resamples, seed 20261118).
 - Windows: A window below the coverage floor (read on the unshifted window) is NaN in place, as Reading 7 says.
@@ -281,7 +281,7 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 - `research/diagnostics/variant-sim.mjs`: `69bc30e5b512fabac28e9b1f29c3cb7d885bb707f8e7c0bd193c5907759f1536`
 - `research/diagnostics/repricer.mjs`: `2e494fd03cf854cd688a56c1b7ddad5de89dc3c166ae01e961551821a572a751`
 - `research/diagnostics/candles.mjs`: `f640f2aa9d173b300c08fc6810851ef9ea81e292f75df565ef10ee7d27b6608c`
-- `research/diagnostics/render.mjs`: `1c45404ca3866dfb8838eddfddcd9d8874c7f0028734f9a7711bc60e2092c8d5`
+- `research/diagnostics/render.mjs`: `4d7b7644f342246bdaa646bbdd68f3bec33707cd760e1f4f41ab9c22ae65992e`
 - `research/fastsim.mjs`: `b1bdb9d6f21c52d83036354511b1b51758466b98714cea7cb1a08794bc440e5e`
 - `research/windows.mjs`: `bc18d1386b67faa4214450837766f9b1cda669fbe17705b3f8563b4615aeeca8`
 - `research/stats.mjs`: `1efd57e66c28f4f30fb365b947c79388497fe4aa187998310f815139a3d46ead`
@@ -289,4 +289,4 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 - `research/settings.mjs`: `0933a34edb760dd2af1a906aacb04d3f98421b69c70e596f0d23f8a2b671350f`
 - `research/report.mjs`: `12f96e8d1b2a602e8f9ee6a758342798f744b02d6611769b333f7be13d64bddc`
 - `report-card.js`: `f62c313bbf27059875a2921f046706dda7700de226129efa9ca7e692ae36c3d7`
-- `research/diagnostics/cross-venue.mjs`: `66f040b3507e90ba673718bcd4c27afda5ea78692c07a21c490212c16505e203`
+- `research/diagnostics/cross-venue.mjs`: `db261b41495e7caa728ddd8caeb42fad2bc2eda9f7e019d0f8eb9f359e85ccf1`
