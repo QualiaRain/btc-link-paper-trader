@@ -7,13 +7,19 @@
 // openHeldout({purpose, root, now}) refuses, listing every reason, unless all of these hold:
 //   1. the clock is at or after RUN_AFTER;
 //   2. research/HOLDOUT_R.md says "Status: FROZEN" in its status line;
-//   3. every file of MODULES is tracked and unchanged against HEAD by `git diff`.
+//   3. every file of MODULES is tracked, unchanged against HEAD by `git diff`, not marked assume-unchanged or
+//      skip-worktree, and its bytes on disk have the SHA-256 of its blob at HEAD (a change git hides shows here);
+//   4. after `git fetch origin main`: HEAD is origin/main or an ancestor of it, and research/HOLDOUT_R.md at HEAD is
+//      the same blob as on origin/main. "Status: FROZEN" is a line anyone can write; this ties it to main.
+// Checks 1 and 2 need no git and check 3 only the local repository; check 4 reaches the remote and runs only when
+// 1 to 3 hold, so a refusal today never touches the network.
 //
 // What this is not: a security boundary. `root` and `now` can be given from code, so that tests can run against a
 // temporary repository and a chosen clock. An access issued that way is marked `test`: the fetcher then refuses any
 // host but a loopback one, and the library refuses any directory inside this checkout. The gate stops accidents,
 // such as a test, a slip or a script reaching the exchange early; it cannot stop someone set on looking early.
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync, readFileSync, realpathSync} from 'node:fs';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -32,9 +38,11 @@ export const MODULES = Object.freeze(['research/heldout-r.mjs', 'research/heldou
   'research/fetch-candles.mjs', 'research/study.mjs', 'research/study-worker.mjs', 'research/report.mjs',
   'research/stats.mjs', 'research/fastsim.mjs', 'research/engine-run.mjs', 'research/windows.mjs',
   'research/settings.mjs', 'research/holdthrough-oracle.mjs', 'engine.js', 'report-card.js', RULES_FILE]);
+export const MAIN = Object.freeze({remote: 'origin', branch: 'main', ref: 'refs/remotes/origin/main'});
 export const PURPOSES = Object.freeze(['fetch', 'run']);
 
 const iso = t => (Number.isFinite(t) ? new Date(t).toISOString() : null);
+const sha256Hex = bytes => createHash('sha256').update(bytes).digest('hex');
 const firstLine = error => String(error?.stderr || error?.message || error).trim().split('\n')[0];
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -56,6 +64,26 @@ export function gates({now, rulesText, uncommitted}) {
   return problems;
 }
 
+// Files git would not show as changed.
+export function localGates({flagged = [], differsFromHead = []}) {
+  const problems = [];
+  if (flagged.length) problems.push(`marked assume-unchanged or skip-worktree, so git does not compare them: ${flagged.join(', ')}`);
+  if (differsFromHead.length) problems.push(`the bytes on disk are not the blob at HEAD: ${differsFromHead.join(', ')}`);
+  return problems;
+}
+
+// HEAD against the fetched origin/main.
+export function mainGates({head, main, headOnMain, rulesAtHead, rulesOnMain, fetchError}) {
+  if (fetchError) return [`could not fetch ${MAIN.branch} from ${MAIN.remote} (${fetchError}), so HEAD cannot be checked against it`];
+  const problems = [];
+  if (!headOnMain)
+    problems.push(`HEAD (${head}) is not ${MAIN.remote}/${MAIN.branch} (${main}) or an ancestor of it: run from the frozen commit on main`);
+  if (!rulesAtHead || rulesAtHead !== rulesOnMain)
+    problems.push(`${RULES_FILE} at HEAD (blob ${rulesAtHead ?? 'missing'}) is not the one on ${MAIN.remote}/${MAIN.branch} ` +
+      `(blob ${rulesOnMain ?? 'missing'})`);
+  return problems;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Reading the facts from a repository.
 
@@ -64,7 +92,8 @@ function gitIn(root) {
 }
 
 // Which of `files` are not committed, or differ from HEAD by `git diff`: [] when every one is committed and
-// unmodified. With no git, every file counts as not committed.
+// unmodified. With no git, every file counts as not committed. (A file marked assume-unchanged or skip-worktree is
+// not seen by `git diff`; localFacts below catches it.)
 export function uncommittedFiles(files = MODULES, cwd = REPOSITORY) {
   try {
     const git = gitIn(cwd);
@@ -74,14 +103,59 @@ export function uncommittedFiles(files = MODULES, cwd = REPOSITORY) {
   } catch { return [...files]; }
 }
 
-// What the gates need, from the working tree and the local repository.
+// The SHA-256 of each file's blob at HEAD (null when HEAD has none), by one `git cat-file --batch`.
+function headBlobHashes(root, files) {
+  const out = execFileSync('git', ['cat-file', '--batch'], {cwd: root, input: files.map(f => `HEAD:${f}\n`).join(''),
+    stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 1 << 28});
+  const hashes = new Map();
+  let at = 0;
+  for (const file of files) {
+    const end = out.indexOf(0x0a, at), header = out.subarray(at, end).toString('utf8');
+    at = end + 1;
+    const match = /^[0-9a-f]+ blob (\d+)$/.exec(header);
+    if (!match) { hashes.set(file, null); continue; }
+    const size = Number(match[1]);
+    hashes.set(file, sha256Hex(out.subarray(at, at + size)));
+    at += size + 1;
+  }
+  return hashes;
+}
+
+// What checks 2 and 3 need, from the working tree and the local repository only.
 export function localFacts(root = REPOSITORY) {
   const at = file => join(root, file);
   const facts = {rulesText: existsSync(at(RULES_FILE)) ? readFileSync(at(RULES_FILE), 'utf8') : '',
-    uncommitted: uncommittedFiles(MODULES, root), head: null, gitError: null};
-  try { facts.head = gitIn(root)('rev-parse', '--verify', 'HEAD^{commit}').trim(); }
-  catch (error) { facts.gitError = firstLine(error); }
+    uncommitted: uncommittedFiles(MODULES, root), flagged: [], differsFromHead: [], head: null, gitError: null};
+  try {
+    const git = gitIn(root);
+    facts.head = git('rev-parse', '--verify', 'HEAD^{commit}').trim();
+    // `git ls-files -v`: a lower-case tag is assume-unchanged, S is skip-worktree.
+    facts.flagged = git('ls-files', '-v', '-z', '--', ...MODULES).split('\0').filter(Boolean)
+      .filter(entry => /^([a-z]|S) /.test(entry)).map(entry => entry.slice(2));
+    const blobs = headBlobHashes(root, MODULES);
+    facts.differsFromHead = MODULES.filter(file => {
+      let bytes;
+      try { bytes = readFileSync(at(file)); } catch { return true; }
+      return blobs.get(file) !== sha256Hex(bytes);
+    });
+  } catch (error) { facts.gitError = firstLine(error); }
   return facts;
+}
+
+// Check 4's facts: fetch origin's main into refs/remotes/origin/main, then compare HEAD and the rules with it.
+export function mainFacts(root = REPOSITORY) {
+  const git = gitIn(root);
+  try { git('fetch', '--quiet', '--no-tags', MAIN.remote, `+refs/heads/${MAIN.branch}:${MAIN.ref}`); }
+  catch (error) { return {fetchError: firstLine(error)}; }
+  try {
+    const facts = {fetchError: null, head: git('rev-parse', '--verify', 'HEAD^{commit}').trim(),
+      main: git('rev-parse', '--verify', `${MAIN.ref}^{commit}`).trim()};
+    try { git('merge-base', '--is-ancestor', 'HEAD', MAIN.ref); facts.headOnMain = true; } catch { facts.headOnMain = false; }
+    const blob = rev => { try { return git('rev-parse', '--verify', `${rev}:${RULES_FILE}`).trim(); } catch { return null; } };
+    facts.rulesAtHead = blob('HEAD');
+    facts.rulesOnMain = blob(MAIN.ref);
+    return facts;
+  } catch (error) { return {fetchError: firstLine(error)}; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -98,10 +172,16 @@ export function openHeldout({purpose, root, now} = {}) {
   if (!PURPOSES.includes(purpose)) throw new Error(`openHeldout: purpose must be one of ${PURPOSES.join(', ')}`);
   const realRoot = canonical(REPOSITORY), repository = root === undefined ? realRoot : canonical(root);
   const clock = now === undefined ? Date.now() : now;
+  const refuse = problems => { throw new Error(`${purpose} refused: ${problems.join('; ')}`); };
   const local = localFacts(repository);
   const problems = [...gates({now: clock, rulesText: local.rulesText, uncommitted: local.uncommitted})];
   if (local.gitError) problems.push(`git cannot read the repository (${local.gitError})`);
-  if (problems.length) throw new Error(`${purpose} refused: ${problems.join('; ')}`);
+  problems.push(...localGates(local));
+  if (problems.length) refuse(problems);
+  const main = mainFacts(repository);
+  problems.push(...mainGates(main));
+  if (main.head && main.head !== local.head) problems.push('HEAD moved while the gate was reading it');
+  if (problems.length) refuse(problems);
   const access = Object.freeze({purpose, root: repository, now: clock, head: local.head,
     test: repository !== realRoot || now !== undefined});
   issued.add(access);

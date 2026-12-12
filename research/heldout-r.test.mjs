@@ -15,11 +15,11 @@ import {fileURLToPath} from 'node:url';
 import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, publicManifest, rangeMonths, readManifest,
   readMonth, receiptsFromExchange, receiptsSummary, storeCompleteness, explorationMonths} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
-import {openHeldout} from './heldout-gate.mjs';
+import {localGates, mainGates, openHeldout} from './heldout-gate.mjs';
 import {protocolWindows, MINUTE, DAY} from './windows.mjs';
 import {syntheticMarket} from './synthetic.mjs';
 import {BAR, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf,
-  rulesFrozen, runCommand, fetchCommand} from './heldout-r.mjs';
+  rulesFrozen, runCommand, fetchCommand, uncommittedFiles} from './heldout-r.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const utc = text => Date.parse(text);
@@ -276,6 +276,66 @@ test('the library refuses the held-out range without the access openHeldout issu
   assert.equal(loadSeries(dir, 'BTC', {range: HELDOUT_R, access}).time.length, 1440);
   assert.equal(readManifest(tmp(t)), null);
   assert.equal(readManifest(tmp(t), EXPLORATION, null), null);
+});
+
+test('FROZEN is tied to main: HEAD must be origin/main or an ancestor, and the rules the same blob as there', t => {
+  const now = RUN_AFTER + DAY, date = '2027-01-01T00:00:00Z';
+  const notOnMain = /HEAD \([0-9a-f]{40}\) is not origin\/main \([0-9a-f]{40}\) or an ancestor of it/;
+  const otherRules = /research\/HOLDOUT_R\.md at HEAD \(blob [0-9a-f]{40}\) is not the one on origin\/main \(blob [0-9a-f]{40}\)/;
+  {
+    // A commit that is not on main yet; once pushed, the gate opens, and the access names HEAD.
+    const {root, git} = fixtureRepo(t);
+    writeFileSync(join(root, 'notes.txt'), 'not pushed\n');
+    git('add', 'notes.txt');
+    git('commit', '--quiet', '-m', 'local commit');
+    assert.throws(() => openHeldout({purpose: 'fetch', root, now}), notOnMain);
+    git('push', '--quiet', 'origin', 'main');
+    assert.equal(openHeldout({purpose: 'fetch', root, now}).head, git('rev-parse', 'HEAD').trim());
+  }
+  {
+    // A freeze written locally while main still holds the draft: both checks refuse.
+    const {root, git} = fixtureRepo(t, {frozen: false});
+    writeFileSync(join(root, RULES_FILE), frozenRules(readFileSync(join(root, RULES_FILE), 'utf8')));
+    git('commit', '--quiet', '-am', 'freeze locally');
+    assert.throws(() => openHeldout({purpose: 'run', root, now}), error => notOnMain.test(error.message) && otherRules.test(error.message));
+  }
+  {
+    // HEAD is an ancestor of main, but main changed the rules since: the blob check alone refuses.
+    const {base, origin, root} = fixtureRepo(t), other = join(base, 'other');
+    gitAt(base, date, 'clone', '--quiet', origin, other);
+    writeFileSync(join(other, RULES_FILE), readFileSync(join(other, RULES_FILE), 'utf8') + '\nA line added on main later.\n');
+    gitAt(other, date, 'commit', '--quiet', '-am', 'rules changed on main');
+    gitAt(other, date, 'push', '--quiet', 'origin', 'main');
+    assert.throws(() => openHeldout({purpose: 'run', root, now}), error => otherRules.test(error.message) && !notOnMain.test(error.message));
+  }
+  {
+    // No main to fetch: refused. Too early: refused without reaching the remote at all.
+    const {root, git} = fixtureRepo(t);
+    git('remote', 'set-url', 'origin', join(root, 'no-such-remote.git'));
+    assert.throws(() => openHeldout({purpose: 'fetch', root, now}), /could not fetch main from origin \(.+\), so HEAD cannot be checked against it/);
+    assert.throws(() => openHeldout({purpose: 'fetch', root, now: TODAY}), error => /too early/.test(error.message) && !/could not fetch/.test(error.message));
+  }
+  assert.deepEqual(mainGates({fetchError: 'x'}), ['could not fetch main from origin (x), so HEAD cannot be checked against it']);
+  assert.deepEqual(mainGates({head: 'a', main: 'b', headOnMain: true, rulesAtHead: 'c', rulesOnMain: 'c'}), []);
+  assert.equal(mainGates({head: 'a', main: 'b', headOnMain: true, rulesAtHead: null, rulesOnMain: null}).length, 1);
+});
+
+test('a change git does not show is refused: assume-unchanged, skip-worktree, and bytes that are not the blob at HEAD', t => {
+  const now = RUN_AFTER + DAY, file = 'research/stats.mjs';
+  const hidden = /marked assume-unchanged or skip-worktree, so git does not compare them: research\/stats\.mjs/;
+  const differs = /the bytes on disk are not the blob at HEAD: research\/stats\.mjs/;
+  for (const flag of ['--assume-unchanged', '--skip-worktree']) {
+    const {root, git} = fixtureRepo(t);
+    git('update-index', flag, file);
+    // Flagged but unchanged: still refused, since git would not show a later change.
+    assert.throws(() => openHeldout({purpose: 'run', root, now}), error => hidden.test(error.message) && !differs.test(error.message));
+    writeFileSync(join(root, file), readFileSync(join(root, file), 'utf8') + '\n// a hidden change\n');
+    // `git diff` does not see it, which is all the gate used to ask.
+    assert.deepEqual(uncommittedFiles(MODULES, root), []);
+    assert.throws(() => openHeldout({purpose: 'run', root, now}), error => hidden.test(error.message) && differs.test(error.message));
+    assert.throws(() => openHeldout({purpose: 'fetch', root, now}), differs);
+  }
+  assert.deepEqual(localGates({flagged: [], differsFromHead: []}), []);
 });
 
 test('one gate for both: the commands refuse with exactly what openHeldout refuses with', async t => {
