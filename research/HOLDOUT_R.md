@@ -71,7 +71,7 @@ reported" and Reading 9), per-window returns, the worst window, fills and fees.
 - **PASSED, buy-and-hold yes, 40 bps yes:** the strongest result this test can give. Still not proof of future
   profit: fills are modeled at candle closes with an assumed spread, and the regime limit in
   `research/PROTOCOL.md` applies. It would justify paper-trading the setting live, nothing more.
-- **PASSED but 40 bps no:** the rule's edge is smaller than realistic retail costs. Not worth trading at those costs.
+- **PASSED but 40 bps no:** the rule's gain is smaller than realistic retail costs. Not worth trading at those costs.
 - **FAILED:** the exploration's result did not hold on new data. Reported with the same prominence.
 
 ## Procedure
@@ -95,12 +95,14 @@ reported" and Reading 9), per-window returns, the worst window, fills and fees.
 
 ## How many windows (decided: 24)
 
-More windows means a fairer test but a longer wait. If the setting's true edge is as large as
+More windows means a fairer test but a longer wait. If the setting's true gain is as large as
 in the exploration (which is unlikely: the best of a search usually looks better than it is), the chance of a pass is
-about 68% with 15 windows and 86% with 24. If the true edge is half that, about 28% and 40%.
+about 68% with 15 windows and 86% with 24. If its true gain is half that, about 28% and 40%.
 
-| Windows | Data ends | Test can run | Chance of passing if the edge is real (full / half size) |
+| Windows | Data ends | Test can run | Chance of passing if the gain is real (full / half size) |
 |---|---|---|---|
 | 15 | 2026-11-24 | now | 68% / 28% |
 | **24 (chosen)** | 2027-08-03 | after 2027-08-04 | 86% / 40% |
+
+The percentages above appear to be an earlier estimate of plain one-sided t-test power, not the pass rule (Inferred: how they were computed is not recorded; they first appear in commit 9b9b43c with no method). The power script's own plain t-test on its draws gives slightly different figures. Both that t-test and the chance of passing under the pass rule itself are in `research/HOLDOUT_R_POWER.md` (Measured, written by `research/heldout-r-power.mjs`).
 

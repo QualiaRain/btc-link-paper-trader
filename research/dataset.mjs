@@ -36,6 +36,7 @@
 import {createHash} from 'node:crypto';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {checkHeldoutAccess} from './heldout-gate.mjs';
 
 export const MINUTE = 60000;
 export const ASSETS = ['BTC', 'LINK'];
@@ -61,12 +62,23 @@ export const RESERVED_FROM = Date.parse('2025-09-30T00:00:00Z');
 // exploration store exactly as before. HELDOUT_R is research/HOLDOUT_R.md's: 2025-09-30 (the gap day, read only
 // as warmup) to the close of window 23 of that test (2027-08-03 23:59, whose bucket starts before 2027-08-04).
 // A manifest records its range's bounds, so a store of one range is refused when read as the other.
+// HELDOUT_R is also gated: every function here that reads a store, and research/fetch-candles.mjs, refuses it
+// unless it is given `access`, the object openHeldout in research/heldout-gate.mjs returns once every gate of
+// research/HOLDOUT_R.md holds (checkStoreAccess below). The pure arithmetic on a range (bucketAllowed,
+// assertBucketAllowed, rangeMonths, manifestBounds) reads no store and needs no access.
 export const EXPLORATION = Object.freeze({name: 'exploration', from: EXPLORATION_FROM, to: RESERVED_FROM});
 export const HELDOUT_R = Object.freeze({name: 'held-out test of R-h5-l10-b160-s0 (research/HOLDOUT_R.md)',
   from: Date.parse('2025-09-30T00:00:00Z'), to: Date.parse('2027-08-04T00:00:00Z')});
 export const RANGES = Object.freeze([EXPLORATION, HELDOUT_R]);
 export function checkRange(range) {
   if (!RANGES.includes(range)) throw new Error('Unknown range: only EXPLORATION and HELDOUT_R of research/dataset.mjs are accepted');
+  return range;
+}
+// Before a store of `range` in `dir` is read or written: the range is one of RANGES, and HELDOUT_R comes with the
+// access research/heldout-gate.mjs issues (checkHeldoutAccess). EXPLORATION needs nothing and ignores `access`.
+export function checkStoreAccess(range, access, dir) {
+  checkRange(range);
+  if (range === HELDOUT_R) checkHeldoutAccess(access, dir);
   return range;
 }
 
@@ -124,15 +136,16 @@ function assertAsset(asset) {
 // Receipts in a .jsonl file: its non-empty lines (the fetcher writes one JSON line per stored response).
 const receiptLines = bytes => bytes.toString('utf8').split('\n').filter(line => line.length).length;
 
-function requireManifest(dir, range = EXPLORATION) {
-  const manifest = readManifest(dir, range);
+function requireManifest(dir, range = EXPLORATION, access = null) {
+  const manifest = readManifest(dir, range, access);
   if (!manifest) throw new Error(`${manifestPath(dir)}: no manifest; fetch with research/fetch-candles.mjs first`);
   return manifest;
 }
 
 // The parsed manifest, or null when the directory has none. A manifest of another format, or one written under
-// other bounds, is refused rather than read.
-export function readManifest(dir = DEFAULT_DIR, range = EXPLORATION) {
+// other bounds, is refused rather than read. HELDOUT_R needs `access` (checkStoreAccess).
+export function readManifest(dir = DEFAULT_DIR, range = EXPLORATION, access = null) {
+  checkStoreAccess(range, access, dir);
   const path = manifestPath(dir);
   if (!existsSync(path)) return null;
   let manifest;
@@ -159,8 +172,9 @@ export function readManifest(dir = DEFAULT_DIR, range = EXPLORATION) {
 // or row count disagrees with the manifest, or any row is not a strictly increasing minute close whose bucket start
 // lies inside the exploration bounds and inside this UTC month. When the entry binds a receipts file
 // (receiptsSha256), that file must exist, hash to it and hold `receipts` lines: receipts left behind by another
-// fetch than the one that stored these rows are refused, not passed over.
-export function readMonth(dir, asset, month, entry, range = EXPLORATION) {
+// fetch than the one that stored these rows are refused, not passed over. HELDOUT_R needs `access`.
+export function readMonth(dir, asset, month, entry, range = EXPLORATION, access = null) {
+  checkStoreAccess(range, access, dir);
   assertAsset(asset);
   const [monthStart, monthEnd] = monthRange(month), label = `${asset} ${month}`, files = monthPaths(dir, asset, month);
   let bytes;
@@ -197,19 +211,20 @@ export function readMonth(dir, asset, month, entry, range = EXPLORATION) {
 // strictly increasing. Every complete month is verified (readMonth) on every call, whatever the filter;
 // {fromClose, toClose} then keeps closes with fromClose <= time <= toClose (both inclusive, both optional).
 // This vouches for the stored bytes only. Whether the store is the protocol's data (every month, whole, from the
-// exchange) is storeCompleteness's question, and a caller that needs that must ask it.
-export function loadSeries(dir = DEFAULT_DIR, asset, {fromClose = -Infinity, toClose = Infinity, range = EXPLORATION} = {}) {
+// exchange) is storeCompleteness's question, and a caller that needs that must ask it. HELDOUT_R needs `access`.
+export function loadSeries(dir = DEFAULT_DIR, asset, {fromClose = -Infinity, toClose = Infinity, range = EXPLORATION,
+  access = null} = {}) {
   assertAsset(asset);
   if (typeof fromClose !== 'number' || typeof toClose !== 'number' || Number.isNaN(fromClose) || Number.isNaN(toClose))
     throw new Error('fromClose and toClose must be millisecond timestamps');
-  const manifest = requireManifest(dir, range);
+  const manifest = requireManifest(dir, range, access);
   const months = Object.entries(manifest.assets[asset]?.months ?? {})
     .filter(([, entry]) => entry.complete === true).sort(([a], [b]) => (a < b ? -1 : 1));
   if (!months.length) throw new Error(`${asset}: no complete months in ${dir}`);
   const parts = [];
   let total = 0, previous = -Infinity;
   for (const [month, entry] of months) {
-    const {time, close} = readMonth(dir, asset, month, entry, range);
+    const {time, close} = readMonth(dir, asset, month, entry, range, access);
     if (!time.length) continue;
     if (!(time[0] > previous)) throw new Error(`${asset} ${month}: overlaps the month before it`);
     previous = time[time.length - 1];
@@ -290,8 +305,8 @@ export function coverage(market, startClose, endClose) {
 //   problems          [{asset, month, problem}], one per failing month, assets in ASSETS order, months in time order.
 // `complete` says nothing about the source: a caller needs both. A missing or unreadable manifest throws, as it
 // does in loadSeries. Every month file is read once, so this costs about as much as loading both series.
-export function storeCompleteness(dir = DEFAULT_DIR, range = EXPLORATION) {
-  const manifest = requireManifest(dir, range), problems = [];
+export function storeCompleteness(dir = DEFAULT_DIR, range = EXPLORATION, access = null) {
+  const manifest = requireManifest(dir, range, access), problems = [];
   for (const asset of ASSETS) for (const month of rangeMonths(range)) {
     const entry = manifest.assets[asset]?.months[month], [start, end] = monthRange(month);
     const from = Math.max(start, range.from), to = Math.min(end, range.to);
@@ -306,7 +321,7 @@ export function storeCompleteness(dir = DEFAULT_DIR, range = EXPLORATION) {
     // entry; readMonth below then makes sure the candle file holds what the entry says.
     else if (entry.rows === 0) problem = 'holds no row: a month without a single candle is not complete';
     else if (entry.receipts === 0) problem = 'holds no receipt: no exchange response vouches for this month';
-    else try { readMonth(dir, asset, month, entry, range); }
+    else try { readMonth(dir, asset, month, entry, range, access); }
     catch (error) { problem = `does not verify against the manifest: ${error.message.replace(`${asset} ${month}: `, '')}`; }
     if (problem) problems.push({asset, month, problem});
   }
@@ -324,8 +339,8 @@ export function storeCompleteness(dir = DEFAULT_DIR, range = EXPLORATION) {
 // is not the exchange's ('not a URL' or 'not a receipt' when it has none). A receipts file that is absent or does not
 // match the manifest is skipped here: storeCompleteness names that month. A month listed under elsewhere is not a
 // month fetched from the exchange, whatever the manifest's label says.
-export function receiptsFromExchange(dir = DEFAULT_DIR, range = EXPLORATION) {
-  const manifest = requireManifest(dir, range), elsewhere = [];
+export function receiptsFromExchange(dir = DEFAULT_DIR, range = EXPLORATION, access = null) {
+  const manifest = requireManifest(dir, range, access), elsewhere = [];
   let receipts = 0, fromExchange = 0;
   for (const asset of ASSETS) for (const month of rangeMonths(range)) {
     const entry = manifest.assets[asset]?.months[month];
@@ -357,12 +372,58 @@ export function receiptsFromExchange(dir = DEFAULT_DIR, range = EXPLORATION) {
   return {receipts, fromExchange, elsewhere};
 }
 
+// Receipts received too early (research/HOLDOUT_R.md: no held-out candle before the freeze and before the data is
+// complete; research/heldout-gate.mjs notBefore). For every month of the range whose manifest entry is marked
+// complete and binds a receipts file that still matches it, each receipt whose receivedAt is not a time at or after
+// `notBefore` (milliseconds), or whose HTTP Date, when it parses, falls before notBefore's second. A receipt without a
+// Date header is judged by receivedAt alone. Returns [{asset, month, receipts, early, first}], ASSETS order then time
+// order, for the months that hold one: `early` counts them and `first` is the earliest time any of them shows (ISO, or
+// null when none could be read). A month whose receipts file is absent or does not match is not read here:
+// storeCompleteness names it, and the fetcher fetches it again. HELDOUT_R needs `access`.
+export function earlyReceipts(dir, range, notBefore, access = null) {
+  if (!Number.isFinite(notBefore)) throw new Error('earlyReceipts: notBefore must be a time in milliseconds');
+  const manifest = requireManifest(dir, range, access), found = [];
+  for (const asset of ASSETS) for (const month of rangeMonths(range)) {
+    const entry = manifest.assets[asset]?.months[month];
+    if (entry?.complete !== true || typeof entry.receiptsSha256 !== 'string') continue;
+    let bytes;
+    try { bytes = readFileSync(monthPaths(dir, asset, month).receipts); } catch { continue; }
+    if (sha256Hex(bytes) !== entry.receiptsSha256) continue;
+    const {receipts, early, first} = earlyInReceipts(bytes, notBefore);
+    if (early) found.push({asset, month, receipts, early, first});
+  }
+  return found;
+}
+
+// One receipts file's bytes against notBefore, by earlyReceipts' rule: {receipts, early, first (ISO or null)}. It
+// reads the bytes only, with no manifest, so research/fetch-candles.mjs can also ask it of a file it would replace.
+export function earlyInReceipts(bytes, notBefore) {
+  if (!Number.isFinite(notBefore)) throw new Error('earlyInReceipts: notBefore must be a time in milliseconds');
+  const second = Math.floor(notBefore / 1000) * 1000;
+  let receipts = 0, early = 0, first = Infinity;
+  for (const line of Buffer.from(bytes).toString('utf8').split('\n')) {
+    if (!line.length) continue;
+    receipts++;
+    let receivedAt = NaN, dated = NaN;
+    try {
+      const receipt = JSON.parse(line);
+      if (typeof receipt?.receivedAt === 'number') receivedAt = receipt.receivedAt;
+      if (typeof receipt?.httpDate === 'string') dated = Date.parse(receipt.httpDate);
+    } catch { /* unreadable: no time, so early */ }
+    if (!(receivedAt >= notBefore) || dated < second) {
+      early++;
+      for (const time of [receivedAt, dated]) if (Number.isFinite(time) && time < first) first = time;
+    }
+  }
+  return {receipts, early, first: Number.isFinite(first) ? iso(first) : null};
+}
+
 // What the receipts files on disk are, per asset, for the manifest's complete months: {files, receipts, sha256}
 // with files = receipts files found, receipts = their lines in total, sha256 = {"YYYY-MM": SHA-256 of that file}
 // in time order. Read from the files themselves, not from the manifest, so a record can state what was on disk;
 // a month whose receipts file is absent is not counted (readMonth and storeCompleteness are what refuse it).
-export function receiptsSummary(dir = DEFAULT_DIR, range = EXPLORATION) {
-  const manifest = requireManifest(dir, range), summary = {};
+export function receiptsSummary(dir = DEFAULT_DIR, range = EXPLORATION, access = null) {
+  const manifest = requireManifest(dir, range, access), summary = {};
   for (const asset of ASSETS) {
     const months = manifest.assets[asset]?.months ?? {}, sha256 = {};
     let receipts = 0;
@@ -382,8 +443,8 @@ export function receiptsSummary(dir = DEFAULT_DIR, range = EXPLORATION) {
 // per complete month in time order, row count, close range, SHA-256 of the series, request count, receipt count
 // and SHA-256 of the receipts file, fetch time, fetched range, duplicate rows, empty responses and whether the last
 // wanted bucket came back. A field the entry does not carry is null. No receipt content, no request URL, no path.
-export function publicManifest(dir = DEFAULT_DIR, range = EXPLORATION) {
-  const manifest = requireManifest(dir, range), assets = {};
+export function publicManifest(dir = DEFAULT_DIR, range = EXPLORATION, access = null) {
+  const manifest = requireManifest(dir, range, access), assets = {};
   for (const asset of ASSETS) {
     if (!manifest.assets[asset]) continue;
     const months = {};

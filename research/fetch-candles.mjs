@@ -4,7 +4,9 @@
 //
 // HARD GUARD. A candle bucket may be requested or stored only if
 //   EXPLORATION_FROM (2020-01-01T00:00:00Z) <= bucketStart < RESERVED_FROM (2025-09-30T00:00:00Z), the default range;
-//   research/heldout-r.mjs passes HELDOUT_R (research/dataset.mjs) instead, which no command-line flag can name.
+//   research/heldout-r.mjs passes HELDOUT_R (research/dataset.mjs) instead, which no command-line flag can name and
+//   which is refused without the access that openHeldout in research/heldout-gate.mjs issues once every gate of
+//   research/HOLDOUT_R.md holds.
 // The bounds are constants of research/dataset.mjs. No option, flag or environment variable moves them. They are
 // checked (1) on `from`/`to` before any request, (2) where every request URL is built, (3) on every row received
 // and (4) on every row written. A received row outside the bounds fails the month; none of that month is stored.
@@ -39,12 +41,12 @@
 // The public exchange is never asked again sooner than 200 ms, between requests or between attempts of one request,
 // and one request is attempted at most 10 times. A loopback test server is exempt from the 200 ms floor and from
 // the 10-attempt ceiling, not from the 5 minute maximum.
-import {mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
-  manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
+import {ASSETS, DEFAULT_DIR, EXPLORATION, FORMAT, HELDOUT_R, MINUTE, ROW_BYTES, SOURCE, assertBucketAllowed, checkRange,
+  checkStoreAccess, earlyInReceipts, earlyReceipts, manifestBounds, manifestPath, monthKey, monthPaths, monthRange, readManifest, readMonth, sha256Hex} from './dataset.mjs';
 
 export {SOURCE};                            // defined in dataset.mjs, where storeCompleteness compares it
 export const COINBASE_URL = 'https://api.exchange.coinbase.com';
@@ -133,10 +135,21 @@ const duration = ms => {
 // first failure, leaving every month completed so far in place.
 // `range` (code only; the command line below has no way to name it): EXPLORATION by default, or HELDOUT_R for
 // research/heldout-r.mjs, which gives its own directory. Only those two constants of research/dataset.mjs are
-// accepted, and every request, received row and stored row is checked against the one given.
-export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION,
+// accepted, and every request, received row and stored row is checked against the one given. HELDOUT_R also needs
+// `access`, opened for a fetch by research/heldout-gate.mjs openHeldout; a test access (another repository or a given
+// clock) may fetch from a loopback host only. All of this is checked before any request and any read. For HELDOUT_R
+// a stored month is kept only when none of its receipts was received before the access's notBefore (research/
+// dataset.mjs earlyReceipts); a month that holds one is refused, not reused or quietly replaced. A month it would
+// fetch again is refused too when the receipts file on disk for it holds an early receipt (earlyInReceipts). And an
+// answer the server dates (HTTP Date) before notBefore's second is refused before anything of it is stored: the local
+// clock is ahead of the exchange's, and the data may not be complete yet. This last refusal always holds for a real
+// access. For a test access it holds when `refuseEarlyAnswers` is true, which research/heldout-r.mjs fetchCommand
+// always passes; direct calls with a test access leave it out, so that tests can still build a store with early
+// receipts and check the refusals above.
+// `clock` (tests only, loopback only) dates the receipts and manifest entries instead of Date.now.
+export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR, range = EXPLORATION, access = null,
   baseUrl = COINBASE_URL, pauseMs = 250, maxAttempts = 6, backoffMs = 500, timeoutMs = 15000,
-  fetchImpl = globalThis.fetch, log = console.error} = {}) {
+  fetchImpl = globalThis.fetch, log = console.error, clock = Date.now, refuseEarlyAnswers = false} = {}) {
   // ---- the hard guard and every other refusal, before any request exists
   checkRange(range);
   if (from === undefined) from = iso(range.from).slice(0, 10);
@@ -159,9 +172,18 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
   if (!base.loopback && backoffMs < MIN_PUBLIC_WAIT_MS) throw new Error(`backoffMs below ${MIN_PUBLIC_WAIT_MS} is refused for the public exchange`);
   if (!within(timeoutMs, 0) || timeoutMs === 0) throw new Error(`timeoutMs must be a positive number of at most ${MAX_WAIT_MS} (5 minutes)`);
   if (typeof fetchImpl !== 'function' || typeof log !== 'function') throw new Error('fetchImpl and log must be functions');
+  if (typeof clock !== 'function') throw new Error('clock must be a function');
+  if (clock !== Date.now && !base.loopback) throw new Error('a given clock is for a loopback test server only');
+  checkStoreAccess(range, access, dir);
+  if (range === HELDOUT_R) {
+    if (access.purpose !== 'fetch') throw new Error('the held-out range is fetched only with an access opened for a fetch');
+    if (access.test && !base.loopback) throw new Error(`a test access fetches from a loopback host only; refused: ${baseUrl}`);
+  }
+  if (typeof refuseEarlyAnswers !== 'boolean') throw new Error('refuseEarlyAnswers must be true or false');
+  const earlyAnswerBefore = range === HELDOUT_R && (!access.test || refuseEarlyAnswers) ? Math.floor(access.notBefore / 1000) * 1000 : -Infinity;
 
   // ---- plan: which months, which chunks, which are already complete
-  const manifest = readManifest(dir, range) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(range), assets: {}};
+  const manifest = readManifest(dir, range, access) ?? {format: FORMAT, source: base.source, bounds: manifestBounds(range), assets: {}};
   if (manifest.source !== base.source) throw new Error(`${manifestPath(dir)} was fetched from "${manifest.source}"; refusing to mix it with "${base.source}"`);
   const months = planMonths(fromMs, toMs), todo = {}, note = {};
   for (const asset of assets) {
@@ -177,10 +199,34 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
         note[`${asset} ${plan.month}`] = ' (refetched: the manifest entry bound no receipts)';
         return true;
       }
-      try { readMonth(dir, asset, plan.month, entry, range); return false; }
+      try { readMonth(dir, asset, plan.month, entry, range, access); return false; }
       catch { note[`${asset} ${plan.month}`] = ' (refetched: the stored files did not match the manifest)'; return true; }
     });
     for (const plan of todo[asset]) for (const [start, end] of plan.chunks) candleUrl(base.origin, asset, start, end, range);
+  }
+  if (range === HELDOUT_R && readManifest(dir, range, access)) {
+    const kept = new Set(assets.flatMap(asset => months.filter(plan => !todo[asset].includes(plan)).map(plan => `${asset} ${plan.month}`)));
+    const early = earlyReceipts(dir, range, access.notBefore, access).filter(found => kept.has(`${found.asset} ${found.month}`));
+    if (early.length)
+      throw new Error(`${dir} holds held-out months with receipts received before ${iso(access.notBefore)} (the later of the ` +
+        `test's RUN_AFTER and the freeze): ${early.map(e => `${e.asset} ${e.month}, ${e.early} of ${e.receipts}, first ${e.first}`).join('; ')}. ` +
+        'A fetch made too early is on disk; it is refused, not reused or replaced: report it');
+  }
+  // A month to be fetched again (incomplete, or its files no longer match the manifest) would overwrite its receipts
+  // file. Read whatever receipts file is on disk first, with or without a manifest entry, so that evidence of an early
+  // fetch is reported, not destroyed.
+  if (range === HELDOUT_R) {
+    const replaced = [];
+    for (const asset of assets) for (const plan of todo[asset]) {
+      let bytes;
+      try { bytes = readFileSync(monthPaths(dir, asset, plan.month).receipts); } catch { continue; }
+      const found = earlyInReceipts(bytes, access.notBefore);
+      if (found.early) replaced.push(`${asset} ${plan.month}, ${found.early} of ${found.receipts}, first ${found.first}`);
+    }
+    if (replaced.length)
+      throw new Error(`${dir} holds receipts received before ${iso(access.notBefore)} (the later of the test's RUN_AFTER ` +
+        `and the freeze) in months this fetch would fetch again: ${replaced.join('; ')}. Fetching would overwrite them; ` +
+        'refused, not replaced: report it');
   }
   const total = assets.reduce((sum, asset) => sum + todo[asset].reduce((n, plan) => n + plan.chunks.length, 0), 0);
   const began = performance.now(), stop = {error: null}, requests = Object.fromEntries(assets.map(a => [a, 0]));
@@ -207,7 +253,16 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
           // A fixed text: the parser's own message quotes the body, and no response text belongs in an error.
           try { rows = JSON.parse(utf8.decode(body)); }
           catch { failure = new Error(`invalid JSON (${body.length} bytes)`); failure.retryable = false; }
-          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: Date.now(), httpDate: response.headers.get('date'),
+          // HELDOUT_R: an answer dated before notBefore is refused, not retried and not stored (earlyInReceipts
+          // would count it as early, and the month could then never be used).
+          const httpDate = response.headers.get('date'), dated = httpDate === null ? NaN : Date.parse(httpDate);
+          if (!failure && dated < earlyAnswerBefore) {
+            failure = new Error(`the server dates its answer ${iso(dated)}, before ${iso(access.notBefore)} (the later of ` +
+              "the test's RUN_AFTER and the freeze): this computer's clock is ahead. Nothing of it was stored. Correct the " +
+              `clock, wait until the exchange's time is past ${iso(access.notBefore)}, and fetch again`);
+            failure.retryable = false;
+          }
+          if (!failure) return {rows, retries: attempt, receipt: {url, receivedAt: clock(), httpDate,
             sha256: sha256Hex(body), rowCount: Array.isArray(rows) ? rows.length : 0, attempts: attempt + 1}};
         }
       } catch (error) {
@@ -242,7 +297,7 @@ export async function fetchCandles({from, to, assets = ASSETS, dir = DEFAULT_DIR
     writeAtomic(files.receipts, receiptBytes);
     const entry = (manifest.assets[asset] ??= {months: {}}).months[plan.month] = {rows: times.length, firstClose: times[0] ?? null,
       lastClose: times.at(-1) ?? null, sha256: sha256Hex(bytes), requests: receipts.length, receipts: receipts.length,
-      receiptsSha256: sha256Hex(receiptBytes), emptyResponses, lastBucketPresent: seen.has(plan.to), fetchedAt: iso(Date.now()),
+      receiptsSha256: sha256Hex(receiptBytes), emptyResponses, lastBucketPresent: seen.has(plan.to), fetchedAt: iso(clock()),
       complete: true, from: iso(plan.from), to: iso(plan.to), duplicateRows: duplicates};
     // The manifest is rewritten after every month, assets and months in a fixed order whatever finished first.
     const sorted = Object.fromEntries(ASSETS.filter(a => manifest.assets[a]).map(a => [a, {months:

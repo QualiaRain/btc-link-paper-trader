@@ -1,0 +1,620 @@
+{
+  "format": "paper-trail-holdout-r-stress-values-v1",
+  "script": "research/heldout-r-stress-values.mjs",
+  "simulator": "research/fastsim-stress.mjs (research/fastsim.mjs with opt-in fill options)",
+  "data": {
+    "manifestSha256": "e8ee32c324ea78b5b8eeb1a5be28f8630d0b36127d044bb5b422249de5101576",
+    "complete": true,
+    "source": "Coinbase Exchange public completed one-minute candles (https://api.exchange.coinbase.com)",
+    "explorationManifestSha256": "bb2385de8cd7d7f2fcd9858b0113b5017e6ff7cda8b14658d3cc7b8b7d7927ea",
+    "candleFilesMatchingExploration": {
+      "months": 138,
+      "matching": 138
+    }
+  },
+  "reproducesExploration": {
+    "windowsCompared": 24,
+    "maxAbsoluteDifference": 0
+  },
+  "setting": "R-h5-l10-b160-s0",
+  "windows": {
+    "first": 50,
+    "last": 73,
+    "count": 24,
+    "valid": 24
+  },
+  "costs": {
+    "feeBps": 2,
+    "slippageBps": 2,
+    "halfSpreadBps": 3
+  },
+  "base": {
+    "n": 24,
+    "mean": 0.8349531035883269,
+    "p": 0.004981309256298325,
+    "fills": 116,
+    "windowsWithoutFills": 7,
+    "skippedDecisions": 0
+  },
+  "stressDefaultMatchesBase": {
+    "maxAbsoluteDifference": 0
+  },
+  "delay": {
+    "oneFrame": {
+      "n": 24,
+      "mean": 0.776272740264108,
+      "p": 0.0069899450740782436,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    "nextOpen": {
+      "n": 24,
+      "mean": 0.7984538766606878,
+      "p": 0.006139229453195422,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    "twoFrames": {
+      "n": 24,
+      "mean": 0.47760103101497786,
+      "p": 0.046578823643243276,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    "oneFrameFills20": {
+      "n": 24,
+      "mean": 0.35913841600073476,
+      "p": 0.06912790507917765,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    "oneFrameCosts20": {
+      "n": 24,
+      "mean": 0.5040049715464493,
+      "p": 0.030597146726957684,
+      "fills": 74,
+      "windowsWithoutFills": 12,
+      "skippedDecisions": 0
+    }
+  },
+  "halfSpread": [
+    {
+      "bps": 3,
+      "n": 24,
+      "mean": 0.8349531035883269,
+      "p": 0.004981309256298325,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 10,
+      "n": 24,
+      "mean": 0.6625584029662197,
+      "p": 0.011584817216402052,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 20,
+      "n": 24,
+      "mean": 0.41757232945301065,
+      "p": 0.05006161217194147,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 30,
+      "n": 24,
+      "mean": 0.17409517292244867,
+      "p": 0.224240491443567,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 40,
+      "n": 24,
+      "mean": -0.06788536137131661,
+      "p": 0.6194292543407409,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    }
+  ],
+  "rangeLinked": {
+    "n": 24,
+    "mean": -0.9139896658750004,
+    "p": 0.9992,
+    "fills": 116,
+    "windowsWithoutFills": 7,
+    "skippedDecisions": 0
+  },
+  "fixedFee": [
+    {
+      "bps": 40,
+      "n": 24,
+      "mean": -0.09200117642068535,
+      "p": 0.6595270271756426,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 90,
+      "n": 24,
+      "mean": -1.2791480117129248,
+      "p": 0.9998,
+      "fills": 116,
+      "windowsWithoutFills": 7,
+      "skippedDecisions": 0
+    }
+  ],
+  "fixedFeeBreakEvenBps": 36.188386596859345,
+  "ruleFee": [
+    {
+      "bps": 40,
+      "n": 24,
+      "mean": 0.24873513113476595,
+      "p": 0.12191504907428807,
+      "fills": 56,
+      "windowsWithoutFills": 14,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 50,
+      "n": 24,
+      "mean": 0.23508409965770408,
+      "p": 0.1638632986274975,
+      "fills": 40,
+      "windowsWithoutFills": 14,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 60,
+      "n": 24,
+      "mean": 0.2658823617068105,
+      "p": 0.09691590723963295,
+      "fills": 34,
+      "windowsWithoutFills": 14,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 70,
+      "n": 24,
+      "mean": 0,
+      "p": 1,
+      "fills": 0,
+      "windowsWithoutFills": 24,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 80,
+      "n": 24,
+      "mean": 0,
+      "p": 1,
+      "fills": 0,
+      "windowsWithoutFills": 24,
+      "skippedDecisions": 0
+    },
+    {
+      "bps": 90,
+      "n": 24,
+      "mean": 0,
+      "p": 1,
+      "fills": 0,
+      "windowsWithoutFills": 24,
+      "skippedDecisions": 0
+    }
+  ],
+  "roundTrips": {
+    "count": 58,
+    "byAsset": {
+      "BTC": 6,
+      "LINK": 52
+    },
+    "netPct": 20.038874486119838,
+    "maxGapToWindowReturn": 1.9095836023552692e-14
+  },
+  "topTrades": {
+    "count": 10,
+    "netPct": 18.033407434610478,
+    "shareOfNet": 0.8999211730729453
+  },
+  "episodes": {
+    "rule": "same asset, each buy within 60 minutes of that asset's previous buy",
+    "count": 33,
+    "positive": 25,
+    "deep": {
+      "fallPctAtMost": -6,
+      "count": 11,
+      "netPct": 14.834582023114454,
+      "shareOfNet": 0.7402901811371593
+    },
+    "list": [
+      {
+        "asset": "LINK",
+        "start": "2023-11-09T16:15:00.000Z",
+        "trips": 1,
+        "netPct": 0.8174313627190714,
+        "deepestFallPct": -4.454951055470458
+      },
+      {
+        "asset": "LINK",
+        "start": "2023-12-11T02:15:00.000Z",
+        "trips": 2,
+        "netPct": 1.466888242255618,
+        "deepestFallPct": -8.750780762023746
+      },
+      {
+        "asset": "BTC",
+        "start": "2024-01-03T12:10:00.000Z",
+        "trips": 1,
+        "netPct": 1.162368963894386,
+        "deepestFallPct": -6.488479106734646
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-01-03T12:10:00.000Z",
+        "trips": 2,
+        "netPct": 1.219062206405897,
+        "deepestFallPct": -8.161081008763126
+      },
+      {
+        "asset": "BTC",
+        "start": "2024-01-09T21:25:00.000Z",
+        "trips": 1,
+        "netPct": -0.2581728716840018,
+        "deepestFallPct": -3.7499146137229267
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-02-28T17:35:00.000Z",
+        "trips": 2,
+        "netPct": 0.647725226775492,
+        "deepestFallPct": -5.324351297405194
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-03-05T20:00:00.000Z",
+        "trips": 1,
+        "netPct": 0.8282911840407451,
+        "deepestFallPct": -6.890773903026492
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-04-12T17:30:00.000Z",
+        "trips": 1,
+        "netPct": -0.4256087265425094,
+        "deepestFallPct": -3.513449460836593
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-04-12T18:35:00.000Z",
+        "trips": 4,
+        "netPct": 1.0672164113426335,
+        "deepestFallPct": -6.580711048701094
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-04-13T20:00:00.000Z",
+        "trips": 3,
+        "netPct": 0.42394092352313345,
+        "deepestFallPct": -7.914096752619459
+      },
+      {
+        "asset": "BTC",
+        "start": "2024-04-13T20:10:00.000Z",
+        "trips": 1,
+        "netPct": 0.5434585810036993,
+        "deepestFallPct": -4.480680931044823
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-06-07T18:05:00.000Z",
+        "trips": 2,
+        "netPct": -1.4162382212270928,
+        "deepestFallPct": -6.96650052161818
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-06-18T01:45:00.000Z",
+        "trips": 2,
+        "netPct": 1.1595142652893515,
+        "deepestFallPct": -5.796892980437274
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-07-05T03:00:00.000Z",
+        "trips": 2,
+        "netPct": -0.7310274760419304,
+        "deepestFallPct": -4.73692973692974
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-08-05T01:10:00.000Z",
+        "trips": 3,
+        "netPct": 1.373181489186419,
+        "deepestFallPct": -5.145631067961176
+      },
+      {
+        "asset": "BTC",
+        "start": "2024-08-05T01:15:00.000Z",
+        "trips": 1,
+        "netPct": 0.36388841614819967,
+        "deepestFallPct": -3.4804690270368255
+      },
+      {
+        "asset": "BTC",
+        "start": "2024-08-05T06:25:00.000Z",
+        "trips": 1,
+        "netPct": 0.6133788964327209,
+        "deepestFallPct": -4.34268174762964
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-08-05T06:25:00.000Z",
+        "trips": 2,
+        "netPct": 1.1840368395249925,
+        "deepestFallPct": -6.3125568698817025
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-09-04T01:05:00.000Z",
+        "trips": 1,
+        "netPct": 0.45765770294775054,
+        "deepestFallPct": -4.027303754266209
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-11-23T16:25:00.000Z",
+        "trips": 1,
+        "netPct": -0.6626682931712538,
+        "deepestFallPct": -3.5181937746602387
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-12-02T17:20:00.000Z",
+        "trips": 1,
+        "netPct": 0.45937545205080144,
+        "deepestFallPct": -3.7688778010424584
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-12-02T21:20:00.000Z",
+        "trips": 2,
+        "netPct": -0.5891542207735541,
+        "deepestFallPct": -4.563738205330625
+      },
+      {
+        "asset": "BTC",
+        "start": "2024-12-05T22:30:00.000Z",
+        "trips": 1,
+        "netPct": 0.5975067736013159,
+        "deepestFallPct": -3.9509241694990815
+      },
+      {
+        "asset": "LINK",
+        "start": "2024-12-09T21:05:00.000Z",
+        "trips": 2,
+        "netPct": 5.0577603255914365,
+        "deepestFallPct": -11.381249723218634
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-01-20T17:40:00.000Z",
+        "trips": 2,
+        "netPct": 0.3205651912667804,
+        "deepestFallPct": -4.020496649586125
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-02-03T01:50:00.000Z",
+        "trips": 6,
+        "netPct": 1.912225175419041,
+        "deepestFallPct": -15.452538631346568
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-02-12T13:35:00.000Z",
+        "trips": 2,
+        "netPct": -0.060613845770558394,
+        "deepestFallPct": -4.912971735774729
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-02-24T22:05:00.000Z",
+        "trips": 2,
+        "netPct": -0.39964383361057687,
+        "deepestFallPct": -3.724137931034477
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-03-14T08:40:00.000Z",
+        "trips": 1,
+        "netPct": 0.2871228458681287,
+        "deepestFallPct": -4.634266770120621
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-03-14T19:45:00.000Z",
+        "trips": 1,
+        "netPct": 0.08948042766880349,
+        "deepestFallPct": -3.4151693869153843
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-04-07T14:30:00.000Z",
+        "trips": 1,
+        "netPct": 0.06288876546448137,
+        "deepestFallPct": -3.417558886509642
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-05-09T08:45:00.000Z",
+        "trips": 1,
+        "netPct": 0.5380063341767481,
+        "deepestFallPct": -3.472055648836636
+      },
+      {
+        "asset": "LINK",
+        "start": "2025-08-14T12:35:00.000Z",
+        "trips": 2,
+        "netPct": 1.9290299723436646,
+        "deepestFallPct": -7.289187351241077
+      }
+    ]
+  },
+  "perWindow": [
+    {
+      "index": 50,
+      "valid": true,
+      "r": 0.8174313627190788,
+      "fills": 2
+    },
+    {
+      "index": 51,
+      "valid": true,
+      "r": 1.4668882422556262,
+      "fills": 4
+    },
+    {
+      "index": 52,
+      "valid": true,
+      "r": 2.123258298616282,
+      "fills": 8
+    },
+    {
+      "index": 53,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 54,
+      "valid": true,
+      "r": 1.4760164108162277,
+      "fills": 6
+    },
+    {
+      "index": 55,
+      "valid": true,
+      "r": 1.609007189326972,
+      "fills": 18
+    },
+    {
+      "index": 56,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 57,
+      "valid": true,
+      "r": -1.4162382212270952,
+      "fills": 4
+    },
+    {
+      "index": 58,
+      "valid": true,
+      "r": 0.42848678924740646,
+      "fills": 8
+    },
+    {
+      "index": 59,
+      "valid": true,
+      "r": 3.534485641292351,
+      "fills": 14
+    },
+    {
+      "index": 60,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 61,
+      "valid": true,
+      "r": 0.45765770294774466,
+      "fills": 2
+    },
+    {
+      "index": 62,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 63,
+      "valid": true,
+      "r": -0.6626682931712646,
+      "fills": 2
+    },
+    {
+      "index": 64,
+      "valid": true,
+      "r": 5.525488330470019,
+      "fills": 12
+    },
+    {
+      "index": 65,
+      "valid": true,
+      "r": 0.3205651912667751,
+      "fills": 4
+    },
+    {
+      "index": 66,
+      "valid": true,
+      "r": 1.8516113296484837,
+      "fills": 16
+    },
+    {
+      "index": 67,
+      "valid": true,
+      "r": -0.023040560073650518,
+      "fills": 8
+    },
+    {
+      "index": 68,
+      "valid": true,
+      "r": 0.06288876546447497,
+      "fills": 2
+    },
+    {
+      "index": 69,
+      "valid": true,
+      "r": 0.5380063341767549,
+      "fills": 2
+    },
+    {
+      "index": 70,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 71,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 72,
+      "valid": true,
+      "r": 0,
+      "fills": 0
+    },
+    {
+      "index": 73,
+      "valid": true,
+      "r": 1.9290299723436544,
+      "fills": 4
+    }
+  ]
+}

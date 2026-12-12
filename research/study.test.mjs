@@ -1323,9 +1323,12 @@ test('the modules that ran are identified: hashes, state against the commit, and
   // Every module is hashed as it is on disk, and the list is the import graph of the study, engine included.
   assert.deepEqual(state.modules.map(m => m.file), [...MODULES]);
   for (const m of state.modules) assert.equal(m.sha256, sha256Hex(readFileSync(join(ROOT, m.file))), m.file);
-  assert.deepEqual([...MODULES].sort(), ['engine.js', 'replay.js', 'report-card.js', 'research/dataset.mjs', 'research/engine-run.mjs', 'research/fastsim.mjs',
+  // Amended when research/dataset.mjs began to import the held-out gate: the list below is the one this test pinned
+  // before, unchanged, and MODULES is now exactly that list and research/heldout-gate.mjs.
+  const pinnedBeforeTheGate = ['engine.js', 'replay.js', 'report-card.js', 'research/dataset.mjs', 'research/engine-run.mjs', 'research/fastsim.mjs',
     'research/holdthrough-oracle.mjs', 'research/report.mjs', 'research/settings.mjs', 'research/stats.mjs', 'research/study-worker.mjs', 'research/study.mjs',
-    'research/windows.mjs']);
+    'research/windows.mjs'];
+  assert.deepEqual([...MODULES].sort(), [...pinnedBeforeTheGate, 'research/heldout-gate.mjs'].sort());
   const imported = new Set(['research/study.mjs']);
   for (const file of imported) {
     const text = readFileSync(join(ROOT, file), 'utf8');
