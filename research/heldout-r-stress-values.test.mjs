@@ -92,4 +92,7 @@ test('the Measured stress values in the proposal are the committed output of thi
   has(`break even near ${Math.round(v.fixedFeeBreakEvenBps)} bps per fill, and lose ${signed(-v.fixedFee[1].mean).slice(1)} per window at 90 bps`);
   has(`with a range-linked half-spread they lose ${signed(-v.rangeLinked.mean).slice(1)}`);
   has(`The top ${v.topTrades.count} of ${v.roundTrips.count} round trips make ${Math.round(100 * v.topTrades.shareOfNet)}% of the net`);
+  // A7 quotes two values in full, beside PR #17's.
+  has(`${v.fixedFeeBreakEvenBps} bps in\n  \`stress-values.json\``);
+  has(`${v.episodes.deep.shareOfNet} in \`stress-values.json\``);
 });

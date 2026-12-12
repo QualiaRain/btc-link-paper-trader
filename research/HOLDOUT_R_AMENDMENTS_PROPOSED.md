@@ -21,10 +21,13 @@ data already seen. None of them is evidence that the rule works.
   - Both scripts reproduce the recorded returns of all 24 windows exactly. Their store was fetched again on
     2026-12-12, so its manifest hash differs from the exploration's (the manifest also records receipts and fetch
     times). All 138 candle files match the exploration's byte for byte (`stress-values.json`).
+  - A7 compares these outputs with PR #17's diagnostics results, at the commits named there. Every value compared
+    is in a committed file. The comparison itself was a one-off check on 2026-12-12, not a committed script.
 - **Inferred:** a reading of the numbers, not a computation.
 
-Some checks that agents ran in scratch scripts are not in this repository: placebos and a second venue. They are
-listed under "Not reproduced here", with no figures.
+Some checks that agents ran in scratch scripts are not computed by any script this file cites: placebos and a
+second venue. They are listed under "Not reproduced here", with no figures. PR #17 commits a second-venue
+comparison; A7 says how this file would cite it if PR #17 is merged.
 
 ## Why change anything
 
@@ -97,7 +100,8 @@ dollars. Not part of any label. 90 bps is the Coinbase Advanced US entry taker f
 
 Report the same trades repriced at a second venue's minute closes, and list the held-out days when Coinbase LINK-USD
 traded well above that venue. An agent's scratch comparison on exploration data suggested that such days drive part
-of the result. That comparison and its data are not in this repository, so no figure is quoted here.
+of the result. No script this file cites computes it, so no figure is quoted here. PR #17 commits a second-venue
+comparison with its script (see A7).
 
 This item would fetch a second venue's held-out data. That widens what is fetched, so it needs its own gate, its own
 range and J's approval of the venue before the freeze.
@@ -165,28 +169,47 @@ d. **The restored real-checkout refusal test.** `research/heldout-r.test.mjs`, "
 
 ## A7. If PR #17 is merged
 
-PR #17 (diagnostics) commits a second-venue comparison, `research/results/cross-venue.json`, with its script, and a
-fuller fill-stress run (reported by a review of both pull requests; neither is on this branch, so no figure from
-them is quoted here). If it is merged:
+PR #17 (diagnostics) commits a second-venue comparison with its script, and a fuller fill-stress run with its own
+simulator. Outside this item, this file quotes no figure from PR #17. If PR #17 is merged:
 
-- A3 and "Not reproduced here" should cite `research/results/cross-venue.json` (Measured) instead of saying the
-  comparison is not in this repository.
-- The stress figures of A1, A2 and the last section should cite whichever stress output is kept.
-- Keep one stress implementation. Two simulators, drivers and results files compute the same figures and can drift.
-  `research/fastsim-stress.mjs` patches `research/fastsim.mjs` as committed and fails at import if a patched line
-  changes, so it is the one to keep; the other script, its test and its results file would go.
-- `research/dataset.mjs` imports `research/heldout-gate.mjs`, so a module list that hashes "every module that runs"
-  (#17's `research/diagnostics/run.mjs`) should include it.
+- A3 and "Not reproduced here" should cite PR #17's second-venue result (Measured there) in place of "no figure".
+- **The two stress implementations agree today.** A check on 2026-12-12, made first by an independent review of
+  both pull requests and repeated for this file, compared value by value `stress-values.json` (commit e5fdb3b) and
+  `amendment-values.json` (commit 4155139) with PR #17's diagnostics results (`research/results/diagnostics.json`
+  on its branch, at its commits 23927f9 and 3392771). Every value both hold for windows 50 to 73 is bit-identical,
+  except two. The identical ones: each mean, p-value, fill count and per-window return of the base, delay,
+  next-open, half-spread, range-linked, fixed-fee and rule-fee runs; the round-trip and top-10 figures; the 33
+  episode rows; the five phases and their average; and both p-values without the two best windows. The two others
+  differ only in the last digits. The fee per fill at which the mean reaches zero is 36.188386596859345 bps in
+  `stress-values.json` and 36.18838659679757 bps in PR #17: the two bisections use different brackets and step
+  counts. The deep episodes' share of the net is 0.7402901811371593 in `stress-values.json` and 0.7402901811371592
+  in PR #17: the net is summed in a different order. (Measured: every value is in a committed file at the commits
+  named.)
+- **Do not drop either one as things stand.** The stress output of this proposal covers less than PR #17's
+  diagnostics. It has windows 50 to 73 only, five half-spreads (3 to 40 bps), two fixed fees (40 and 90 bps) and
+  one break-even (the fee, on the same trades). It has no design windows, no break-even half-spread, no break-even
+  under delay, no per-trade list (PR #17's second-venue repricing reads one), and no leave-one-out or zero-volume
+  runs. This proposal's phase figures are in `amendment-values.json`, from `research/fastsim.mjs`, not from the
+  stress simulator (Measured: the fields of the files named). If both are merged, J could keep both and add a test
+  that they agree on synthetic windows (delay, next open, fixed and range-linked half-spreads, fee). Or J could
+  port PR #17's extra runs to one of them, regenerate its outputs and every figure here that cites them, and only
+  then drop the other.
+- `research/dataset.mjs` imports `research/heldout-gate.mjs`, so on a tree with both pull requests PR #17's
+  diagnostics module list must include it. Since its commit 3392771, PR #17 works that list out from the import
+  graph. On a scratch merge of that commit with PR #18's commit 4dae942, PR #17's module test and the test
+  "MODULES is the import graph of research/heldout-r.mjs" in `research/heldout-gate.test.mjs` both pass, and so
+  does `npm run test:research` (276 tests: 275 pass, 1 skipped) (Measured on 2026-12-12; the merge is not
+  committed anywhere).
 
 ## Not reproduced here
 
-Agents ran these in scratch scripts on 2026-12-12. Neither the scripts nor the second venue's data are in this
-repository, so nothing below is quoted as a figure or used in an argument. Each would need a committed script
-before anyone relies on it.
+Agents ran these in scratch scripts on 2026-12-12. No script this file cites computes them, so nothing below is
+quoted as a figure or used in an argument. Each would need a committed script before anyone relies on it.
 
 - Placebos: buying after equally violent up minutes, after random minutes in the same crash episodes, and after any
   drop of the same size.
-- A second venue: the same trades repriced at another venue's minute closes.
+- A second venue: the same trades repriced at another venue's minute closes. PR #17 commits a script and a result
+  for this (see A7).
 
 ## The alternative: stop this line
 
