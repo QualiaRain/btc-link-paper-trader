@@ -243,8 +243,9 @@ export function renderDiagnostics(d, cross = null, stress = null) {
     'that arithmetic.',
     `- On the confirmation windows the result moved with the grid's phase (${words(ph.map(x => pct(x.confirmation.mean)))} ` +
     'for phases 0 to 4). A single held-out run reads one phase.',
-    '- Stopping leaves the held-out period unopened for a later pre-registered question. It also leaves open whether ' +
-    'the bounce holds on new data. Running spends that period on this setting.', '');
+    '- Stopping leaves the held-out period unspent, for a later pre-registered question: no held-out test has used ' +
+    'it. It is not wholly unseen: `research/README.md`, under "Runs and records", lists what of it has been seen or ' +
+    'fetched. Stopping also leaves open whether the bounce holds on new data. Running spends that period on this setting.', '');
 
   // ---- 1. Baseline
   const cost = name => d.baseline[name];

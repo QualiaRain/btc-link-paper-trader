@@ -48,7 +48,7 @@ What each course can and cannot show:
 - A held-out pass at the modeled fills would be consistent with closes after sharp falls bouncing within 5 minutes on new data. It would not show that those closes could be filled. On the confirmation windows the margin for that is a half-spread of about 37.2 bps or a fee of about 36.2 bps per fill.
 - At 90 bps per fill (Self-reported: README's Coinbase Advanced entry taker fee), the same trades lose 1.279% per window on the confirmation windows. A held-out pass would not change that arithmetic.
 - On the confirmation windows the result moved with the grid's phase (+0.835%, +0.708%, +0.037%, +0.417% and +0.750% for phases 0 to 4). A single held-out run reads one phase.
-- Stopping leaves the held-out period unopened for a later pre-registered question. It also leaves open whether the bounce holds on new data. Running spends that period on this setting.
+- Stopping leaves the held-out period unspent, for a later pre-registered question: no held-out test has used it. It is not wholly unseen: `research/README.md`, under "Runs and records", lists what of it has been seen or fetched. Stopping also leaves open whether the bounce holds on new data. Running spends that period on this setting.
 
 ## 1. Baseline
 
