@@ -11,6 +11,8 @@
 //                       the trade set is the one the costs object gives.
 //   rangeHalfSpread     {minBps}: the half-spread at a fill is max(minBps, (high - low) / (2 close)) of that
 //                       asset's candle at the fill frame; the buy test is unchanged.
+//                       With either half-spread variant and detail, an open position is marked at the frame's
+//                       close less the variant's half-spread there, as a sale at that close would be filled.
 //   phaseMinutes        the window is replayed from m minutes after its nominal start, which moves the decision
 //                       grid (a replay's grid starts at its first frame).
 //   candles             {BTC, LINK: {open, high, low}} aligned to the market's rows; needed for 'open' and range.
@@ -239,6 +241,12 @@ function run(prepared, s, c, detail, v = OFF) {   // VARIANT: v
   const exitPrice = (a, i) => mids[a][i] * sellFactor * sellSlip;
   const fillExit = (a, i) => (v.on ? priceAt(a, i) * (1 - halfAt(a, i)) * sellSlip : exitPrice(a, i));   // VARIANT
   const netValue = i => cash + (qty[0] * exitPrice(0, i) * feeDown + qty[1] * exitPrice(1, i) * feeDown);
+  // VARIANT: the value an equity point marks. With a half-spread variant a sale at frame i is filled at that
+  // variant's half-spread (fillExit), so an open position is marked at the frame's close less that half-spread.
+  // Without one it is netValue, as in research/fastsim.mjs. Only mark() reads it: no trade and no final value does.
+  const markExit = (a, i) => mids[a][i] * (1 - halfAt(a, i)) * sellSlip;
+  const markValue = v.extraHalfSpreadBps || range
+    ? i => cash + (qty[0] * markExit(0, i) * feeDown + qty[1] * markExit(1, i) * feeDown) : netValue;
   // engine fill(..., 'sell', Number.MAX_VALUE, ...): the whole position; positions of 1e-14 or less do not trade.
   const sell = (a, i) => {
     if (!(qty[a] > 1e-14)) return;
@@ -268,7 +276,7 @@ function run(prepared, s, c, detail, v = OFF) {   // VARIANT: v
   };
   // engine mark() and getSummary(): one equity point per frame, drawdown from a peak that starts at initialCash.
   const mark = i => {
-    const value = netValue(i);
+    const value = markValue(i);   // VARIANT: markValue
     peak = Math.max(peak, value); maxDrawdown = Math.max(maxDrawdown, 100 * (peak - value) / peak);
     if (qty[0] > 0) heldBTC++;
     if (qty[1] > 0) heldLINK++;
@@ -411,7 +419,9 @@ function benchmark(mids, n, initial, c) {
 // skippedTrades counts delayed decisions that had something to trade (a held position or a passing buy test) and
 // whose fill frame was the last frame or at or after the next decision; it does not depend on options.detail. With
 // a delay and detail, the frames from the decision frame to the frame before the fill are marked with the positions
-// held before the delayed trades, so exposure and maxDrawdownPct count a position only from its fill frame.
+// held before the delayed trades, so exposure and maxDrawdownPct count a position only from its fill frame. With a
+// half-spread variant and detail, an open position is marked at the frame's close less the variant's half-spread
+// there, so maxDrawdownPct counts what a sale at that close would cost; no other number depends on the marks.
 // phaseMinutes replays the window from prepared.start + m minutes (prepareWindow on the same end); the coverage
 // floor stays the caller's, read on the unshifted window. trades receives one entry per fill:
 // {side, a (0 BTC, 1 LINK), i (fill frame), decision (decision frame; the last frame for the close-out), qty,

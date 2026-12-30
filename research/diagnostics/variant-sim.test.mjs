@@ -276,6 +276,93 @@ test('hand case: the range-linked half-spread is max(floor, (high - low) / (2 cl
   close(run.finalValue, roundTrip(9.8, 10.2, {hIn: (9.9 - 9.7) / (2 * 9.8), hOut: 0.0003}), 'range-linked');
 });
 
+test('hand case: with a half-spread variant and detail, an open position is marked at that half-spread', () => {
+  // LINK is bought at the frame-5 close (9.8), is at 9 on frame 6 and is sold at the frame-10 close (10.2). The
+  // account is lowest on frame 6, at what a sale there would fetch: 9 less the half-spread, slippage and the fee.
+  // The drawdown is measured from the 1000 the account started with.
+  const dip = [10, 10, 10, 10, 10, 9.8, 9, 10, 10, 10, 10.2, 10.2, 10.2, 10.2, 10.2, 10.2];
+  const market = handMarket(dip), prepared = prepareWindow(market, WINDOW);
+  const drawdown = (qty, bid) => 100 * (1000 - (500 + qty * bid * 0.9998 * 0.9998)) / 1000;
+  // No variant: the default 3 bps, which is research/fastsim.mjs's own mark.
+  const base = variant.simulate(market, prepared, SETTING, DEFAULT, {detail: true});
+  close(base.maxDrawdownPct, drawdown((500 / 1.0002) / (9.8 * 1.0003 * 1.0002), 9 * 0.9997), 'default half-spread');
+  assert.equal(base.maxDrawdownPct, committed.simulate(market, prepared, SETTING, DEFAULT, {detail: true}).maxDrawdownPct);
+  // 400 bps a side (3 + 397): 7.648%. Marking at the default 3 bps would give 5.896%.
+  const trades = [], wide = variant.simulate(market, prepared, SETTING, DEFAULT, {extraHalfSpreadBps: 397, detail: true, trades});
+  assert.deepEqual(trades.map(t => [t.side, t.i]), [['buy', 5], ['sell', 10]]);
+  const qty = (500 / 1.0002) / (9.8 * 1.04 * 1.0002);
+  close(wide.maxDrawdownPct, drawdown(qty, 9 * 0.96), 'half-spread 400 bps');
+  assert.equal(wide.maxDrawdownPct.toFixed(3), '7.648');
+  assert.equal(drawdown(qty, 9 * 0.9997).toFixed(3), '5.896');
+  // Range-linked: frame 6 trades between 8.55 and 9.45, so its half-spread is 0.9 / (2 x 9), 5%. The entry minute's
+  // is (9.9 - 9.7) / (2 x 9.8). Every other minute has the 3 bps floor.
+  const high = Float64Array.from(market.LINK.close), low = Float64Array.from(market.LINK.close);
+  high[2 + 5] = 9.9; low[2 + 5] = 9.7; high[2 + 6] = 9.45; low[2 + 6] = 8.55;
+  const flat = new Float64Array(market.BTC.time.length).fill(100);
+  const candles = {BTC: {open: flat, high: flat, low: flat}, LINK: {open: high, high, low}};
+  const ranged = variant.simulate(market, prepared, SETTING, DEFAULT, {rangeHalfSpread: {minBps: 3}, candles, detail: true});
+  close(ranged.maxDrawdownPct, drawdown((500 / 1.0002) / (9.8 * (1 + 0.2 / 19.6) * 1.0002), 9 * (1 - 0.9 / 18)), 'range-linked');
+  // Detail changes no other number, and the position is held after the same five frames.
+  for (const [run, options] of [[wide, {extraHalfSpreadBps: 397}], [ranged, {rangeHalfSpread: {minBps: 3}, candles}]]) {
+    const {maxDrawdownPct, exposure, ...rest} = run;
+    assert.deepEqual(rest, variant.simulate(market, prepared, SETTING, DEFAULT, options));
+    assert.deepEqual(exposure, {BTC: 0, LINK: 5 / 16});
+  }
+});
+
+test('with a half-spread variant, the drawdown is the one the fill log gives when positions are marked at that half-spread', () => {
+  // An independent reading of the same run: replay the fill log frame by frame and mark what is held at the frame's
+  // close less the variant's half-spread there, slippage and the exit fee.
+  const fee = DEFAULT.feeBps / 10000, slip = DEFAULT.slippageBps / 10000;
+  const fromLog = (p, trades, halfAt) => {
+    const closes = [p.close.BTC, p.close.LINK], held = [0, 0];
+    let cash = 1000, peak = 1000, worst = 0, next = 0;
+    for (let i = 0; i < p.shared; i++) {
+      for (; next < trades.length && trades[next].i === i; next++) {
+        const t = trades[next];
+        if (t.side === 'buy') { cash -= t.total; held[t.a] += t.qty; } else { cash += t.proceeds; held[t.a] = 0; }
+      }
+      const value = cash + [0, 1].reduce((sum, a) => sum + held[a] * closes[a][i] * (1 - halfAt(a, i)) * (1 - slip) * (1 - fee), 0);
+      peak = Math.max(peak, value); worst = Math.max(worst, 100 * (peak - value) / peak);
+    }
+    assert.equal(next, trades.length, 'every fill was replayed');
+    return worst;
+  };
+  const random = mulberry32(5104);
+  let compared = 0, held = 0, deeper = 0;
+  for (const {name, market: m} of MARKETS) {
+    // Candles for the range-linked variant: every other minute trades 0.4% either side of its close.
+    const swing = (c, row) => (row % 2 ? c * 0.004 : 0);
+    const candles = Object.fromEntries(ASSETS.map(asset => [asset, {open: m[asset].close,
+      high: Float64Array.from(m[asset].close, (c, row) => c + swing(c, row)), low: Float64Array.from(m[asset].close, (c, row) => c - swing(c, row))}]));
+    for (const window of windowsOf(m, random, 3)) {
+      const p = prepareWindow(m, window);
+      const rangeHalf = (a, i) => {
+        const row = p.index[ASSETS[a]][i], c = m[ASSETS[a]].close[row];
+        return Math.max(0.0003, (candles[ASSETS[a]].high[row] - candles[ASSETS[a]].low[row]) / (2 * c));
+      };
+      for (const setting of settingsOf(random, 16).filter(s => !s.holdThrough && s.stopLossBps === 0)) {
+        const plain = variant.simulate(m, p, setting, DEFAULT, {detail: true});
+        for (const [options, halfAt] of [[{extraHalfSpreadBps: 17}, () => 0.002], [{extraHalfSpreadBps: 397}, () => 0.04],
+          [{rangeHalfSpread: {minBps: 3}, candles}, rangeHalf]]) {
+          const label = `${name} ${setting.id} ${Object.keys(options)[0]} ${options.extraHalfSpreadBps ?? ''}`;
+          const off = variant.simulate(m, p, setting, DEFAULT, options), trades = [];
+          const on = variant.simulate(m, p, setting, DEFAULT, {...options, detail: true, trades});
+          if (!off.valid) { assert.deepEqual(on, off); continue; }
+          const {maxDrawdownPct, exposure, ...rest} = on;
+          assert.deepEqual(rest, off, `${label}: detail changes no other number`);
+          assert.deepEqual(exposure, plain.exposure, `${label}: the trade set is the same, so the exposure is`);
+          const expected = fromLog(p, trades, halfAt);
+          assert.ok(Math.abs(maxDrawdownPct - expected) <= 1e-9, `${label}: ${maxDrawdownPct} vs ${expected}`);
+          compared++; if (trades.length) held++; if (maxDrawdownPct > plain.maxDrawdownPct + 1e-9) deeper++;
+        }
+      }
+    }
+  }
+  // The comparison is only worth something if positions were held and the wider half-spread showed in the marks.
+  assert.ok(compared >= 100 && held >= 30 && deeper >= 10, `compared ${compared}, held ${held}, deeper ${deeper}`);
+});
+
 test('hand case: the phase offset replays the window from m minutes later, which moves the decision grid', () => {
   const market = handMarket(), prepared = prepareWindow(market, WINDOW);
   // Phase 1: decisions at minutes 1, 6 and 11. At minute 6 LINK has risen from minute 5, so nothing is bought.
