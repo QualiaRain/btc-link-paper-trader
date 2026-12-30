@@ -445,6 +445,8 @@ export function renderDiagnostics(d, cross = null, stress = null) {
     `${d.data.lastBucketStart.BTC} (each stamped with its close, one minute later). Nothing at or after ` +
     '2025-09-30T00:00Z starts a candle here.',
     `- Record read: \`research/results/exploration.json\`, made at commit ${rep.recordCommit}.`,
+    '- Code: each SHA-256 below is of the file as it ran when the record it belongs to was made. A file changed after ' +
+    'that has another SHA-256; the numbers in this report are from the files as they were then.',
     ...[...d.code.modules, ...(c?.code ?? []).filter(m => !d.code.modules.some(x => x.file === m.file))]
       .map(m => `- \`${m.file}\`: \`${m.sha256}\``), '');
   return out.join('\n');

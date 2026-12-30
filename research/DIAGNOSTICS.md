@@ -283,6 +283,7 @@ Days on which Coinbase traded 7% or more away from Binance at some minute: 2024-
 
 - Candle store manifest SHA-256: `e8ee32c324ea78b5b8eeb1a5be28f8630d0b36127d044bb5b422249de5101576`; rows: BTC 3,022,560, LINK 3,022,560; candles from the one starting 2020-01-01T00:00:00.000Z to the one starting 2025-09-29T23:59:00.000Z (each stamped with its close, one minute later). Nothing at or after 2025-09-30T00:00Z starts a candle here.
 - Record read: `research/results/exploration.json`, made at commit 0a2a09f53502fd81a65c181783678ccf219d1dc2.
+- Code: each SHA-256 below is of the file as it ran when the record it belongs to was made. A file changed after that has another SHA-256; the numbers in this report are from the files as they were then.
 - `research/diagnostics/run.mjs`: `24b2e0dbe0d91ac21f1e77419bca82a7a8c2bee5ca4ef305bfc7905eb56e434b`
 - `research/windows.mjs`: `bc18d1386b67faa4214450837766f9b1cda669fbe17705b3f8563b4615aeeca8`
 - `research/fastsim.mjs`: `b1bdb9d6f21c52d83036354511b1b51758466b98714cea7cb1a08794bc440e5e`
