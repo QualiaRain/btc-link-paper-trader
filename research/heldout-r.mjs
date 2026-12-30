@@ -27,7 +27,7 @@ import {HELDOUT_R, loadSeries, publicManifest, receiptsFromExchange, receiptsSum
   SOURCE} from './dataset.mjs';
 import {fetchCandles} from './fetch-candles.mjs';
 import {familySettings} from './settings.mjs';
-import {comparisonReturns, confirmNominees, exactCheck, prepareWindows, referenceFor} from './study.mjs';
+import {comparisonReturns, comparisonRow, confirmNominees, exactCheck, prepareWindows, referenceFor} from './study.mjs';
 
 const REPOSITORY = fileURLToPath(new URL('..', import.meta.url));
 const iso = t => (Number.isFinite(t) ? new Date(t).toISOString() : null);
@@ -89,6 +89,13 @@ function readGates(now) {
   return gates({now, rulesText: readFileSync(join(REPOSITORY, RULES_FILE), 'utf8'), uncommitted: uncommittedFiles()});
 }
 
+// What HOLDOUT_R.md ("Already seen inside the range") says is stated in the result; in the record and the report.
+export const DISCLOSURES = Object.freeze([
+  'Window 13 contains the bundled 30-hour sample (data/sample.json, 2026-10-10 10:26 to 2026-10-11 16:25 UTC), which ' +
+    'was seen before this test. It played no part in choosing the setting, and the window is kept.',
+  'On 2026-12-10 an agent on another branch fetched candles of part of this range (2025-09 through at least 2026-06) by ' +
+    'accident. By its own report it opened none of them. J accepted this on 2026-12-11.']);
+
 // ---------------------------------------------------------------------------------------------------------------
 // The test itself, on a market given as {BTC, LINK} series. Pure apart from its workers; no file is read or written.
 
@@ -117,6 +124,9 @@ export async function evaluate({market, resamples = 10000, workers = 4, protocol
   if (windows.some(w => w.set !== 'confirmation')) throw new Error('Every held-out window is a confirmation window');
   const b = comparisonReturns({market, windows, prepared});
   const [nominee] = confirmNominees({market, windows, prepared, nominees: [SETTING], protocol, resamples, comparison: b});
+  // PROTOCOL.md, "Always reported": the comparison account's own row, over every window above the coverage floor,
+  // including one refused for this setting. Did simply holding pass? Reported, never part of the label.
+  const comparison = comparisonRow({b, windows, k: 1, minValidWindows: protocol.minValidConfirmationWindows, resamples});
   onProgress('simulated; engine check next');
   const exact = await exactCheck({market, windows, nominees: [SETTING], expected: expectedFor(nominee), protocol, workers});
   const fee40 = {mean: nominee.fee40.mean, p: nominee.fee40.p, n: nominee.fee40.n};
@@ -124,7 +134,7 @@ export async function evaluate({market, resamples = 10000, workers = 4, protocol
     tooFewValidWindows: !nominee.conditions.enoughWindows,
     conditions: nominee.conditions, buyAndHold: nominee.buyAndHold.reading,
     at40bps: fee40.mean > 0 && fee40.p < BAR ? 'yes' : 'no', fee40,
-    nominee, exactCheck: exact, coverage, invalidWindows: coverage.filter(c => !c.valid).map(c => c.index),
+    nominee, comparison, disclosures: [...DISCLOSURES], exactCheck: exact, coverage, invalidWindows: coverage.filter(c => !c.valid).map(c => c.index),
     windows: {...protocol, from: iso(protocol.from)}};
 }
 
@@ -142,7 +152,7 @@ export function renderReport(record) {
     lines.push(`## Label: **INVALID**`, '', `Cause: ${record.cause}`, '');
     return lines.join('\n');
   }
-  const n = record.nominee, cond = record.conditions;
+  const n = record.nominee, cond = record.conditions, c = record.comparison;
   lines.push(`## Label: **${record.label}${record.tooFewValidWindows ? ' (too few valid windows)' : ''}**; ` +
     `more than a share of buy-and-hold: **${record.buyAndHold}**; at 40 bps fees: **${record.at40bps}**`, '',
     `- Valid windows: ${n.n} of ${record.windows.windowCount} (at least ${record.windows.minValidConfirmationWindows} needed). ` +
@@ -152,8 +162,11 @@ export function renderReport(record) {
     `- Fee 10 bps: mean ${pct(n.fee10.mean)} (must be above 0).`,
     `- Fee 40 bps: mean ${pct(n.fee40.mean)}, p ${num(n.fee40.p, 4)}.`,
     `- Buy-and-hold: intercept ${pct(n.buyAndHold.fit.intercept)}, slope ${num(n.buyAndHold.fit.slope)}, p ${num(n.buyAndHold.p, 4)}.`,
+    `- Simply holding (the comparison account, ${c.n} windows): mean ${pct(c.mean)}, T ${num(c.T, 2)}, p ${num(c.p, 4)}; ` +
+      `it would${c.meetsConfirmedConditions ? '' : ' not'} meet the same conditions at default costs. Not part of the label.`,
     `- Conditions: ${Object.entries(cond).map(([k, v]) => `${k} ${v ? 'yes' : 'no'}`).join(', ')}.`,
     `- Engine check: ${record.exactCheck.map(c => `${c.windowsCompared} windows agree with the ${c.reference}`).join('; ')}.`,
+    '', '## Already seen inside the range', '', ...record.disclosures.map(d => `- ${d}`),
     '', '## Per window (default costs)', '', '| Window | r | b | fills |', '|---|--:|--:|--:|',
     ...n.perWindow.map(w => `| ${w.index} | ${pct(w.r)} | ${pct(w.b)} | ${w.fills} |`), '',
     `What this means is fixed by \`${RULES_FILE}\`, "What a result would and would not mean".`, '');

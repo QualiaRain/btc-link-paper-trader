@@ -11,7 +11,7 @@ import {EXPLORATION, HELDOUT_R, RANGES, bucketAllowed, checkRange, loadSeries, r
 import {fetchCandles} from './fetch-candles.mjs';
 import {protocolWindows, MINUTE, DAY} from './windows.mjs';
 import {syntheticMarket} from './synthetic.mjs';
-import {BAR, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf,
+import {BAR, DISCLOSURES, HELDOUT_PROTOCOL, MODULES, OUT, RULES_FILE, RUN_AFTER, SETTING, SETTING_ID, evaluate, gates, labelOf, renderReport,
   rulesFrozen, runCommand, fetchCommand} from './heldout-r.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -165,4 +165,23 @@ test('full size on synthetic data: all 24 windows run, window 0 warms up on 2025
   assert.equal(result.exactCheck[0].windowsCompared, 24);
   assert.equal(result.windows.from, '2025-10-01T00:00:00.000Z');
   assert.equal(result.coverage.at(-1).end, '2027-08-03T23:59:00.000Z');
+});
+
+test('the holding-only row covers a window refused for the setting, and the report states it and what was already seen', async () => {
+  // The market starts at the first scored minute, so window 0 has no warmup: refused for the setting, not for b.
+  const market = syntheticMarket({seed: 3, start: SMALL.from, minutes: 6 * 1440,
+    BTC: {missing: 0, gapRate: 0, longGapRate: 0}, LINK: {missing: 0, gapRate: 0, longGapRate: 0}});
+  const result = await evaluate({market, resamples: 200, workers: 0, protocol: SMALL}), row = result.comparison;
+  assert.deepEqual(result.nominee.invalidForSetting.map(w => w.index), [0]);
+  assert.deepEqual([result.nominee.n, row.n, row.k, row.threshold], [2, 3, 1, 0.05]);
+  const mean = row.perWindow.reduce((sum, w) => sum + w.b, 0) / 3;
+  assert.ok(Math.abs(row.mean - mean) < 1e-12);
+  assert.deepEqual(row.perWindow.slice(1).map(w => w.b), result.nominee.perWindow.map(w => w.b));
+  assert.deepEqual(result.disclosures, DISCLOSURES);
+  const report = renderReport(result);
+  assert.match(report, /Simply holding \(the comparison account, 3 windows\): mean [+-]\d/);
+  assert.match(report, row.meetsConfirmedConditions ? /it would meet the same/ : /it would not meet the same/);
+  for (const text of DISCLOSURES) assert.ok(report.includes(text));
+  // A run without a result has no such rows and still renders.
+  assert.match(renderReport({label: 'INVALID', cause: 'x'}), /INVALID/);
 });

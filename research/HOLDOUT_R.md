@@ -30,8 +30,11 @@ what holding a share of the two coins would give?
   from 2025-09-30, the deliberate gap day. It is read, never scored.
 - **Already seen inside the range:** the bundled 30-hour sample (`data/sample.json`, 2026-10-10 10:26 to
   2026-10-11 16:25 UTC) lies in window 13. It played no part in choosing this setting, which was chosen on
-  2020 to 2023 data alone, so window 13 stays in; this is stated in the result. The app's live mode does not save
-  what it showed, so other exposure cannot be ruled out.
+  2020 to 2023 data alone, so window 13 stays in; this is stated in the result.
+- **The app itself can show this range.** Live mode shows current quotes, and the app's date-range replay downloads
+  recent candles for these two coins (its form starts on the last 24 hours). Saved runs stay only in the browser that
+  made them and can be deleted, so other exposure cannot be fully ruled out. The ban on fetching above covers the
+  research code and this setting, not ordinary use of the app. Nothing seen in the app may change this file.
 - **An accidental fetch, 2026-12-10, accepted by J.** In a separate line of work on branch
   `claude/inspiring-knuth-15bl7t` (a 14-window contract for the same setting, which J decided on 2026-12-11 will not
   run), a reviewer agent's mutation test reached the exchange and fetched real BTC and LINK candles for months
@@ -71,7 +74,8 @@ reported" and Reading 9), per-window returns, the worst window, fills and fees.
 - **PASSED, buy-and-hold yes, 40 bps yes:** the strongest result this test can give. Still not proof of future
   profit: fills are modeled at candle closes with an assumed spread, and the regime limit in
   `research/PROTOCOL.md` applies. It would justify paper-trading the setting live, nothing more.
-- **PASSED but 40 bps no:** the rule's edge is smaller than realistic retail costs. Not worth trading at those costs.
+- **PASSED but 40 bps no:** a gain after 40 bps fees was not shown. Not worth trading at those costs on
+  this evidence.
 - **FAILED:** the exploration's result did not hold on new data. Reported with the same prominence.
 
 ## Procedure
@@ -83,24 +87,37 @@ reported" and Reading 9), per-window returns, the worst window, fills and fees.
    It reuses the exploration's own simulation, statistics and engine check with these 24 windows and one nominee
    (k = 1), so "PASSED" is exactly what that code calls "confirmed and cost-robust".
 3. **Freeze:** this file (status line changed to "Status: FROZEN", with J's approval quoted) and the code merged to
-   `main`, before any held-out candle is fetched.
-4. From 2027-08-04 01:00 UTC (an hour after the last window's last candle): `node research/heldout-r.mjs fetch`,
+   `main`, before any held-out candle is fetched. Merge `main` into the freeze branch first, run the whole test suite,
+   and make the status change the last commit. That commit is the **freeze commit**; write its hash in the PR. After
+   it, this file is never edited, not even for a typo.
+4. Get the frozen code: in a full clone, `git fetch origin`, then `git checkout --detach <freeze commit>`. Files the
+   test uses may have changed on `main` since; the frozen ones are the ones that count. Fetch and run on the same
+   computer, because the downloaded candles are not in git. Type `run` only after `fetch` has ended without an
+   error and its summary shows 24 months for each coin; an interrupted fetch can be started again.
+   From 2027-08-04 01:00 UTC (an hour after the last window's last candle): `node research/heldout-r.mjs fetch`,
    then `node research/heldout-r.mjs run`, once. Both refuse earlier, refuse unless this file says FROZEN, and refuse
    while any file the test depends on is uncommitted or modified. `run` checks the store is complete and from the
    exchange, refuses if it has started before, and writes `research/results/holdout-r.json` and
    `research/HOLDOUT_R_RESULTS.md` whatever the result (INVALID, with its cause, if it fails part way).
-   Commit them whatever they say.
+   If the computer stops during `run`, only `research/results/holdout-r.started.json` is left. That also means INVALID:
+   commit that file, and do not run again.
+   Commit them on a branch and push at once, whatever they say.
 5. Any departure from this file after the freeze makes the run **INVALID**; it is reported as such, never quietly
    repeated. No other setting is tried on these windows.
 
 ## How many windows (decided: 24)
 
-More windows means a fairer test but a longer wait. If the setting's true edge is as large as
-in the exploration (which is unlikely: the best of a search usually looks better than it is), the chance of a pass is
-about 68% with 15 windows and 86% with 24. If the true edge is half that, about 28% and 40%.
+More windows means a fairer test but a longer wait. The table gives the
+chance that the pass rule above says PASSED, if new windows behave like the 24 confirmation windows of the
+exploration. "Full" assumes the same average gain, which is unlikely: the best of a search usually looks better than
+it is. "Half" assumes half of it. Each range covers two models, normal returns and resampled ones.
 
-| Windows | Data ends | Test can run | Chance of passing if the edge is real (full / half size) |
+| Windows | Data ends | Test can run | Chance of passing (full / half gain) |
 |---|---|---|---|
-| 15 | 2026-11-24 | now | 68% / 28% |
-| **24 (chosen)** | 2027-08-03 | after 2027-08-04 | 86% / 40% |
+| 15 | 2026-11-24 | now | 0%: the rule needs 20 valid windows |
+| **24 (chosen)** | 2027-08-03 | after 2027-08-04 | 81–93% / 32–33% |
 
+So if the real gain is half the measured one, this test misses it about two times in three. A FAILED does not prove
+there is no gain. (Measured by `research/heldout-r-power.mjs` in PR #18, 10,000 trials per figure; an independent
+simulation on 2026-12-30 agreed within about 1.5 points. J chose 24 windows when this table showed 68% / 28% and
+86% / 40%, which were plain t-test figures and not this rule's.)
