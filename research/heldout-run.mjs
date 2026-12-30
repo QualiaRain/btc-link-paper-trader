@@ -19,12 +19,14 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {ASSETS, EXPLORATION, HELDOUT, attemptLogs, httpDates, insideStore, loadSeries, manifestPath, monthPaths, publicManifest,
-  rangeMonths, readManifest, sha256Hex, storeCompleteness} from './dataset.mjs';
+  rangeMonths, readManifest, sha256Hex, storeCompleteness} from './heldout-dataset.mjs';
 import {simulate} from './fastsim.mjs';
 import {runEngine} from './engine-run.mjs';
 import {COSTS, familySettings} from './settings.mjs';
 import {autocorrelationAt, buyAndHoldReading, confirmationP, mean} from './stats.mjs';
-import {DAY, MINUTE, prepareWindow} from './windows.mjs';
+import {MINUTE, prepareWindow} from './windows.mjs';
+
+const DAY = 86400000;
 
 export const REPOSITORY = fileURLToPath(new URL('..', import.meta.url));
 export const FILES = Object.freeze({contract: 'research/HELDOUT_CONTRACT.md', results: 'research/HELDOUT_RESULTS.md',
@@ -216,7 +218,11 @@ export function evaluate({market, setting, costs, resamples = RESAMPLES, exactCh
   if (!conditions.enoughWindows) invalid.push(`fewer than ${MIN_VALID_WINDOWS} valid windows (${test.n})`);
   if (exact.problems.length) invalid.push(`the exact check failed: ${exact.problems.slice(0, 5).join('; ')}`);
 
-  const b = Float64Array.from(runs.b), fit = buyAndHoldReading(r, b, {resamples, seed: SEED});
+  // research/stats.mjs buyAndHoldReading with one setting (k 1, so its threshold is 0.05, the bar) and the contract's
+  // minimum of 12 windows; its fit and p are read here and readingOf applies the contract's rule to them.
+  const b = Float64Array.from(runs.b), bh = buyAndHoldReading({r, b, k: 1, minValidWindows: MIN_VALID_WINDOWS, resamples, seed: SEED});
+  const fit = {n: bh.fit.n, intercept: bh.fit.intercept, slope: bh.fit.slope, seIntercept: bh.fit.seIntercept,
+    seSlope: bh.fit.seSlope, pFit: bh.pIntercept, adjusted: bh.adjusted, p: bh.p};
   const {reading, conditions: readingConditions} = readingOf(fit);
   const valid = [...r].filter(x => x === x).sort((x, y) => y - x), total = valid.reduce((sum, x) => sum + x, 0);
   const bestTwo = valid.slice(0, 2).reduce((sum, x) => sum + x, 0);

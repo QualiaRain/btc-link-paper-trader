@@ -16,8 +16,8 @@
 import {realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {HELDOUT} from './dataset.mjs';
-import {fetchRange, proxyHints} from './fetch-candles.mjs';
+import {HELDOUT} from './heldout-dataset.mjs';
+import {fetchRange, proxyHints} from './heldout-fetcher.mjs';
 
 // The whole held-out range into `dir` (default .heldout-data). The options are the fetcher's own, less the range:
 // assets, dir, pauseMs, maxAttempts, backoffMs, timeoutMs, and for tests baseUrl, fetchImpl and log. A from or to

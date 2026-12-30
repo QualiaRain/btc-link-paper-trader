@@ -2,8 +2,8 @@
 //
 // Part 1 (power): resamples this setting's own valid exploration window returns (research/results/exploration.json),
 // shifted to a chosen true mean, into simulated held-out runs. Part 2 (false passes): no-skill window returns of
-// the protocol's calibration shapes (research/calibration.mjs ROWS, all but the rising-market row, which needs a
-// market series). Both apply the contract's decision rule to the contract's layout: a 15-slot array in window
+// the protocol's calibration shapes (research/calibration.mjs ROWS; at commit cf6f877 they also held the two regime
+// rows the contract quotes, which the calibration of Amendment 3 no longer offers here). Both apply the contract's decision rule to the contract's layout: a 15-slot array in window
 // order H0..H14 with NaN at H13 (excluded), mean of the valid entries above 0 and confirmationP below the bar.
 // p-values use 10,000 resamples, as the contract's run does (seeds differ per simulated run).
 // Usage: node research/heldout-power.mjs [--runs 2000]

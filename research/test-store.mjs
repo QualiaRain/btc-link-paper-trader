@@ -13,8 +13,8 @@ import {realpathSync, rmSync} from 'node:fs';
 import {resolve, sep} from 'node:path';
 import {MessageChannel, Worker, isMainThread, receiveMessageOnPort, workerData} from 'node:worker_threads';
 import {ASSETS, CHUNK, EXCHANGE_ORIGIN, EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RANGES, ROW_VALUES, SOURCE,
-  assertRange, monthKey, monthPaths, monthRange, rangeMonths, readManifest, realTarget} from './dataset.mjs';
-import {fetchRange} from './fetch-candles.mjs';
+  assertRange, monthKey, monthPaths, monthRange, rangeMonths, readManifest, realTarget} from './heldout-dataset.mjs';
+import {fetchRange} from './heldout-fetcher.mjs';
 
 // The default clock of a test store: later than every bucket of the exploration range, so its answers are dated.
 export const TEST_STORE_NOW = Date.parse('2026-11-19T07:57:37.000Z');

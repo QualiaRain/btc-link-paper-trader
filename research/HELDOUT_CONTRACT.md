@@ -64,7 +64,7 @@ nothing else: costs with `feeBps` 10, costs with `feeBps` 40, the one-minute-del
 
 - **Source:** Coinbase Exchange public completed one-minute candles for BTC-USD and LINK-USD, the app's and the
   exploration's source, with a receipt per response (URL, receive time, HTTP date, SHA-256 of the raw body, row
-  count), as `research/fetch-candles.mjs` keeps them. Missing minutes are never filled.
+  count), as `research/heldout-fetcher.mjs` keeps them. Missing minutes are never filled.
 - **Held-out range:** candle buckets from `2025-09-30T00:00:00Z` up to, but not including, `2026-11-25T00:00:00Z`.
   The day `2025-09-30` is the deliberate gap the protocol left. Its buckets serve only as warmup, except its last
   (bucket start 23:59): candles are stamped with their close time, so that bucket's close at `2025-10-01T00:00Z` is
@@ -75,19 +75,18 @@ nothing else: costs with `feeBps` 10, costs with `feeBps` 40, the one-minute-del
   `2025-09-30T00:00Z`, is the bucket that starts at `2025-09-29T23:59Z`.
 - **A separate store and command.** The held-out store is a new directory (`.heldout-data/`, git-ignored), never
   `.research-data/`. It is written by a command whose range is fixed in code to exactly the range above, with no
-  option to change it. The exploration's guard lives in `research/dataset.mjs` (`assertBucketAllowed`,
-  `storeCompleteness`, the month bounds) as well as in `research/fetch-candles.mjs`. S passes the range explicitly:
-  `research/dataset.mjs` defines two frozen ranges, `EXPLORATION` (the default of every function, so the
-  exploration's callers are unchanged) and `HELDOUT`, each with its own bounds, store directory and manifest format,
-  so a store of one range is refused when read as the other. The held-out fetch command is
-  `research/fetch-heldout.mjs` (`fetchRange(HELDOUT)` of `research/fetch-candles.mjs`); it has no range option and
-  refuses the exploration store as a directory. The exploration's callers keep the existing constants, and S's tests
-  show that `fetch-candles.mjs`, `loadSeries('.research-data')` and `research/study.mjs` still refuse every bucket
-  at or after `2025-09-30T00:00:00Z`. Nothing after `2026-11-25T00:00:00Z` is fetched.
+  option to change it. The held-out code has a data layer of its own, `research/heldout-dataset.mjs` and
+  `research/heldout-fetcher.mjs`, which define two frozen ranges, `EXPLORATION` (kept for their tests and test
+  stores) and `HELDOUT`, each with its own bounds, store directory and manifest format, so a store of one range is
+  refused when read as the other. The exploration's own data layer, `research/dataset.mjs` and
+  `research/fetch-candles.mjs`, which the study reads, is untouched: it is not range-aware and refuses every bucket at
+  or after `2025-09-30T00:00:00Z`, as its own tests show. The held-out fetch command is `research/fetch-heldout.mjs`
+  (`fetchRange(HELDOUT)` of `research/heldout-fetcher.mjs`, which has no command line); it has no range option and
+  refuses the exploration store as a directory. Nothing after `2026-11-25T00:00:00Z` is fetched.
 - **The store must be complete** or the run is INVALID: for both assets, every month from 2025-09 to 2026-11 has a
   manifest entry stored for exactly that month clipped to [`2025-09-30T00:00Z`, `2026-11-25T00:00Z`), holds at least
-  one row, and has receipts from the exchange covering it (the checks of `research/dataset.mjs` `monthShortfall`,
-  with these bounds in place of the exploration's). No `--allow-incomplete-store` override exists for this run.
+  one row, and has receipts from the exchange covering it (the checks of `research/heldout-dataset.mjs`
+  `monthShortfall`, with these bounds in place of the exploration's). No `--allow-incomplete-store` override exists for this run.
 - **Fetched once.** Fetch attempts and retries are allowed only before the run command starts, and every attempt's
   receipts are kept: besides each month's receipts file (replaced when a month is fetched again), the held-out fetch
   appends every answer and every failed attempt to an attempt log in the store (`attempts/<run start>-<pid>.jsonl`,
@@ -277,8 +276,12 @@ mean:
 | Independent, right-skewed (+0.95) / left-skewed (−0.95) / left-skewed (−1.75) | 2.5% / 4.7% / 6.5% | 1.1% / 2.5% / 3.4% |
 | Half the windows without a trade | 4.8% | 2.0% |
 | Runs (lag-1 autocorrelation 0.2), bell-shaped / left-skewed (−0.95) / (−1.75) | 5.0% / 7.7% / 9.6% | 2.6% / 4.0% / 6.3% |
-| Regimes: good and bad stretches of several windows | 10.2% | 7.2% |
-| Regimes: calm windows with small gains, turbulent windows with large losses | 23.3% | 15.1% |
+| Regimes: good and bad stretches of several windows (measured at `cf6f877`) | 10.2% | 7.2% |
+| Regimes: calm windows with small gains, turbulent windows with large losses (measured at `cf6f877`) | 23.3% | 15.1% |
+
+The two regime rows were measured with `research/calibration.mjs` as it stood at commit `cf6f877`. After Amendment 3
+the calibration on `main` no longer offers those shapes to `simulatedReturns`, so `node research/heldout-power.mjs`
+reproduces every other row of both tables exactly and not those two.
 
 What this means:
 

@@ -12,8 +12,8 @@ import {createHash} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RESERVED_FROM, SOURCE, attemptLogs, bucketAllowed, loadSeries, rangeMonths,
-  readManifest, storeCompleteness} from './dataset.mjs';
-import {fetchCandles, fetchRange} from './fetch-candles.mjs';
+  readManifest, storeCompleteness} from './heldout-dataset.mjs';
+import {fetchCandles, fetchRange} from './heldout-fetcher.mjs';
 import {fetchHeldout} from './fetch-heldout.mjs';
 import {simulate} from './fastsim.mjs';
 import {runEngine} from './engine-run.mjs';
@@ -690,8 +690,10 @@ test('evaluate: the label and the reading read the right series; every derived r
   const expected = labelOf({n: result.test.n, mean: result.test.mean, p: result.test.p, meanFee10: mean(column('rFee10')), meanDelay: mean(column('rDelay'))});
   assert.equal(result.computedLabel, expected.computedLabel);
   assert.deepEqual(result.failedChecks, expected.failedChecks);
-  const fit = buyAndHoldReading(column('r'), column('b'), {resamples: 2000, seed: 20261118});
-  for (const key of ['n', 'intercept', 'slope', 'p']) assert.equal(result.reading[key], fit[key]);
+  const fit = buyAndHoldReading({r: column('r'), b: column('b'), k: 1, minValidWindows: 12, resamples: 2000, seed: 20261118});
+  for (const key of ['n', 'intercept', 'slope']) assert.equal(result.reading[key], fit.fit[key]);
+  assert.equal(result.reading.p, fit.p);
+  assert.equal(result.reading.reading, fit.reading, 'the contract\'s rule and stats.mjs agree with k 1 and 12 windows');
   assert.equal(result.test.pResample, confirmationP(column('r'), {resamples: 2000, seed: 20261118}).pResample);
   // The best two, by value, descending.
   const values = [...column('r')].filter(x => x === x).sort((a, b) => b - a);

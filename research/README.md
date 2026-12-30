@@ -1,11 +1,10 @@
 # Research: can any setting of this rule make money after costs?
 
-**Status: the exploration study has been run once, on Coinbase candles from 2020-01 to 2025-09 (`RESULTS.md`,
-commit `6fbfbc3`).** One setting of five nominees, `R-h5-l10-b160-s0` (the app's rule with its forecast reversed,
-buying after a sharp fall), was labelled *confirmed and cost-robust; more than a share of buy-and-hold: yes*. That
-is exploration, not evidence: it justifies one held-out test of that setting and nothing more. The held-out test's
-rules (`HELDOUT_CONTRACT.md`) and code are written; it has not been frozen or run, and no candle from 2025-09-30 on
-has been fetched.
+**Status: run on 2026-12-10. The record is [`RESULTS.md`](RESULTS.md) and
+[`results/exploration.json`](results/exploration.json).** It is exploration, not evidence. One of the 13,200
+settings, `R-h5-l10-b160-s0`, was labelled "confirmed and cost-robust", and the app's default setting lost on every
+window it ran on. See "Runs and records" below for how the run was recorded, a second run on another branch, an
+independent reproduction, and an accidental fetch of candles from the held-out range.
 
 Simulated cash only. Nothing here places, models or prepares a real order.
 
@@ -13,15 +12,15 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 
 | File | What it is |
 |---|---|
-| [`PROTOCOL.md`](PROTOCOL.md) | The rules, fixed before any data: which candles, which 13,200 settings, how a setting is chosen on 2020 to 2023 and checked once on 2023 to 2025, and what a result would and would not establish. Amended twice, both times before any data; every change is listed with its reason at the end |
+| [`PROTOCOL.md`](PROTOCOL.md) | The rules, fixed before any data: which candles, which 13,200 settings, how a setting is chosen on 2020 to 2023 and checked once on 2023 to 2025, and what a result would and would not establish. Amended three times, each time before any data; every change is listed with its reason at the end |
 | `fetch-candles.mjs`, `dataset.mjs` | Downloads Coinbase one-minute candles for BTC-USD and LINK-USD into `.research-data/` (ignored by git), keeping a receipt for every response. Refuses anything from `2025-09-30T00:00Z` on, with no override: that range is reserved for a held-out test |
 | `fastsim.mjs`, `engine-run.mjs`, `holdthrough-oracle.mjs` | A fast simulator for the search, and the runners that replay every nominee through the app's own `engine.js` |
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
-| `study.mjs`, `study-worker.mjs`, `settings.mjs`, `windows.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
-| [`HELDOUT_CONTRACT.md`](HELDOUT_CONTRACT.md) | The held-out test of that one setting on fourteen fixed 28-day windows from 2025-10-01: the rules, the labels, how strong the test is, and the two-stage freeze. Proposed, not frozen |
-| `fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs` | The held-out fetch (fixed range, its own store `.heldout-data/`), the one-look run command that writes `HELDOUT_RESULTS.md` and `heldout/result.json`, and the power and false-pass simulation quoted in the contract |
+| `study.mjs`, `study-worker.mjs`, `settings.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
-| `*.test.mjs`, `synthetic.mjs`, `test-store.mjs` | The harness's own tests (`npm run test:research`, also run by `scripts/verify.sh`), with a synthetic market and an honest candle store written through the fetcher from answers a test supplies. Tests only |
+| [`HELDOUT_CONTRACT.md`](HELDOUT_CONTRACT.md), `fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs`, `heldout-dataset.mjs`, `heldout-fetcher.mjs`, `test-store.mjs` | A 14-window held-out contract for `R-h5-l10-b160-s0` and its code: a fixed-range held-out fetch into `.heldout-data/`, a one-look run command, the power and false-pass tables, and the data layer they run on (separate from `dataset.mjs` and `fetch-candles.mjs`, which the study reads). **Superseded, never frozen or run:** on 2026-12-11 J chose the 24-window draft of PR #15 instead |
+| `zero-volume-rows.mjs` | Counts the store's zero-volume rows, read-only; its output is `results/zero-volume-rows.json` (below) |
+| `*.test.mjs` | The harness's own tests: `npm run test:research` |
 
 ## Run it
 
@@ -29,46 +28,20 @@ Node 22 or later, from the repository root, on a machine that can reach `api.exc
 
 ```sh
 node research/fetch-candles.mjs    # once; about 20,300 requests. Stop and restart at will: finished months are kept
-node research/study.mjs            # a minute or two on four cores
+node research/study.mjs            # about two minutes on four cores
 ```
 
-- Each asset is fetched as a stream of its own, with at least 250 ms between that stream's requests: 10,150
-  requests per asset, both streams at once. Expect roughly one to two hours, depending on how fast the exchange
-  answers. That figure is an estimate from the request count: the fetcher has only ever talked to local test
-  servers.
-- Behind a proxy, Node's built-in `fetch` needs `NODE_USE_ENV_PROXY=1`, and a proxy that inspects TLS needs its
-  certificate authority as well, for example `NODE_EXTRA_CA_CERTS=/path/to/proxy-ca.pem`. Never turn TLS
-  verification off for this.
-- `study.mjs` refuses to run unless every month from 2020-01 to 2025-09 is present for both assets, every month's
-  receipts vouch for it, and the code is committed. Each problem it lists ends with what repairs it, each refusal
-  names the option that overrides it, and an override is printed as the first line of the results. Keep the store
-  directory (`.research-data`) for the candle store alone: a file in it that the fetcher did not write is listed as
-  a problem.
+- The download pauses at least 250 ms between requests in each of its two streams (BTC and LINK), so up to about
+  eight requests a second overall. A full download took about an hour on 2026-12-12.
+- Behind a proxy, Node's built-in `fetch` needs `NODE_USE_ENV_PROXY=1`.
+- `study.mjs` refuses to run unless every month from 2020-01 to 2025-09 is present for both assets and the code is
+  committed. Each refusal names the option that overrides it, and an override is printed as the first line of the
+  results.
 - The study looks at the confirmation windows once. A second run does not replace an earlier record unless
   `--overwrite` is given, and then the report says so.
 - Read `RESULTS.md` from the top. It says what was run, lists every deviation, and labels each nominee as
   **not confirmed**, **confirmed at default costs** or **confirmed and cost-robust**, with **more than a share of
   buy-and-hold: yes or no** beside it.
-
-## The held-out test
-
-Only after J approves the contract's specification commit and it and the freeze record are published on `main`
-(`HELDOUT_CONTRACT.md`, Procedure), and the publication time is saved as the first two lines of
-`HELDOUT_RESULTS.md`:
-
-```sh
-node research/fetch-heldout.mjs    # the held-out range only, into .heldout-data/; 4,072 requests
-node research/heldout-run.mjs      # once, ever: it refuses a second run and records INVALID for a cut-short one
-```
-
-- `heldout-run.mjs` refuses, without reading the held-out store, until the freeze record is filled in, the pinned
-  setting's hash matches it, the publication lines are saved, the checkout equals the specification commit and
-  the store exists. Those refusals write nothing.
-- Once it starts, it writes the result whatever it is: **PASSED AND ROBUST**, **PASSED AT DEFAULT COSTS ONLY**,
-  **NOT PASSED** or **INVALID**, with the buy-and-hold reading beside it. Even the best label would justify only a
-  forward paper test, never real money.
-- `node research/heldout-power.mjs` reproduces the contract's power and false-pass tables from exploration returns
-  and simulated no-skill returns; it reads no held-out data.
 
 ## How to read a result
 
@@ -80,8 +53,55 @@ node research/heldout-run.mjs      # once, ever: it refuses a second run and rec
   on data nobody has looked at. Not a finding by itself: the protocol measures how often its own tests pass with
   nothing to find, and under plausible conditions (good and bad months coming in streaks) that is several times
   more often than their stated level.
-- The study has been run, so every day from 2020-01-01 to 2025-09-29 has been used to choose settings. No later
-  contract may draw its test windows from that range.
+- The study has now been run, so every day from 2020-01-01 to 2025-09-29 has been used to choose settings. A later
+  contract must not draw its test windows from that range.
+
+## Runs and records
+
+- **The recorded run.** Started 2026-12-10T16:26:15Z on commit `0a2a09f` and merged in PR #13 as `RESULTS.md` and
+  `results/exploration.json`. The store had every month from 2020-01 to 2025-09 for both assets, with 20,300
+  receipts, all from the exchange.
+- **A second run, not on `main`.** Another session ran the study again at 2026-12-10T17:29:17Z on its own version of
+  the harness (commit `61e6be1`, with an earlier text of the protocol). That record is commit `6fbfbc3` on branch
+  `claude/inspiring-knuth-15bl7t`. Its record says "Deviations: none". It chose the same five nominees and
+  reproduced every shared number exactly. It cannot have changed the nominees, which are chosen on the design windows
+  alone. Grade: **Measured** (both records compared on 2026-12-12). That record lives only on that branch: no tag,
+  pull request or `main` commit holds `6fbfbc3` (**Measured**: `git for-each-ref --contains 6fbfbc3` over all
+  branches and pull request heads, 2026-12-12). If the branch is deleted, the record can be lost. J may want to tag it, for example as `exploration-second-run`.
+- **Independent reproduction.** On 2026-12-12 the candle store was downloaded again from the exchange and the study
+  was rerun at `0a2a09f`. Every candle month's SHA-256 and every result matched the committed record. Only download
+  times, receipt hashes (which cover each response's raw bytes, so a fresh download changes them), timings, and the
+  deviations for the non-default data and output paths differed. Grade: **Measured.**
+- **One look.** Both later runs recomputed the confirmation windows, the second run on its own version of the code
+  and the 2026-12-12 rerun on the same code with candles downloaded again; both matched every shared number, so
+  neither changed what was learned, but the protocol meant the confirmation windows to be looked at once, and both
+  are recorded here. Later diagnostic runs also recomputed the confirmation windows: PR #17's diagnostics and
+  PR #18's amendment and stress scripts, which are in this repository only if those PRs are merged. Each reads the
+  record and writes only its own output files, so none can change the label (**Inferred** from their code).
+- **An accidental fetch from the held-out range, 2026-12-10.** Branch `claude/inspiring-knuth-15bl7t` records it at
+  commit `cf6f877`, in `research/HELDOUT_CONTRACT.md` ("A recorded accidental fetch, 2026-12-10"). A reviewer
+  agent's mutation test reached the exchange. It fetched real BTC and LINK candles for months 2025-09 through at
+  least 2026-06 into a temporary folder. By that agent's own account it opened no candle or receipt, ran no
+  simulation and deleted the folder. Grade: **Self-reported.** PR #15's draft `research/HOLDOUT_R.md` records the
+  same event and says J accepted this exposure on 2026-12-11. That too is an agent's account (**Self-reported**).
+  So data from 2025-09-30 on is still reserved for a held-out test, but some of it has been fetched once.
+- **Other data inside the held-out range.** The bundled sample, `data/sample.json`, runs from 2026-10-10 10:26 to
+  2026-10-11 16:25 UTC (**Measured**, its `periodStart` and `periodEnd`). Earlier reports and the cost table below
+  used it. Live mode shows current quotes, so anything seen in it also lies in the range (**Inferred**). So the
+  range is not wholly unseen. PR #15's draft of the held-out test states the same.
+- **Zero-volume rows.** The exchange returned a row for every minute, including 1,307 BTC rows and 80,696 LINK rows
+  with zero volume. Every one of these is flat: open, high, low and close are equal. They were kept as returned,
+  which is what the protocol and the code already did. The PR #13 description says J chose this before the run.
+  That is an agent's account, with no earlier record in the repository (**Self-reported**). Because a row came back
+  for every minute, the 90% coverage floor never excluded a window.
+- **Many zero-volume rows still moved.** 56,511 of the 80,696 LINK rows, and 105 of the 1,307 BTC rows, close at a
+  different price from the minute before. So the exchange's price changed in a minute with no trade, and a fill
+  priced from such a minute had no trade behind its price. Grade: **Measured** for all the counts in this and the
+  bullet above (`node research/zero-volume-rows.mjs` on 2026-12-12, output in
+  [`results/zero-volume-rows.json`](results/zero-volume-rows.json); all 138 month files match the SHA-256s in
+  `results/exploration.json`). PR #17's `research/DIAGNOSTICS.md` (section 8) reports that
+  none of the 58 confirmation trades of `R-h5-l10-b160-s0` fills on such a row or has one in its lookback, and
+  that 1 of its 490 design trades fills on one (**Measured** there).
 
 ## What the bundled sample already says about costs
 
@@ -118,22 +138,9 @@ Every number below comes from synthetic prices or the bundled sample.
 - The fetcher's range guard held under attack: odd dates, look-alike hosts, flags, environment variables,
   redirects.
 - Independent verification found real defects, all before any data: a selection test that passed far too often
-  with nothing to find, a description of the tests that was too optimistic, and a study that accepted an
-  incomplete candle store. Each protocol change is recorded with its reason under "Amendments" in the protocol.
-- Four rounds of independent verifier agents attacked the harness. The last, on the statistics, the data store and
-  the study, found nothing serious; its smaller findings (wording, and tests that let some one-line breakages
-  through) were fixed, and each new test was checked to fail on the breakage it targets.
-- `npm run test:research` runs the harness's tests in about a minute on four cores; `scripts/verify.sh` runs them
-  with the rest of the repository's checks.
+  with nothing to find, a table describing the tests that was too optimistic, a study that accepted an incomplete
+  candle store, and sentences about the tests that their committed measurement did not support. Each is recorded
+  with its fix under "Amendments" in the protocol.
 
-- The held-out code (`heldout.test.mjs`) is tested on synthetic markets and stores only: its refusals, the
-  15-slot layout, the labels' bars, the one-minute delay against hand-computed answers, one whole run in a
-  temporary repository, and INVALID for receipts older than publication, an unfinished earlier run and an
-  incomplete store. The exploration's fetcher, loader and study still refuse every bucket from `2025-09-30T00:00Z`.
-  Three reviewer agents then attacked that code and 19 findings were confirmed and fixed (the run could be repeated
-  after deleting its output, a backdated publication time was accepted, the record left out derived runs). During
-  that review a deliberately broken copy of the code fetched real held-out candles into a temporary directory, which
-  the reviewer deleted unopened; the contract records it for J, and the tests now run with the network blocked.
-
-The exploration fetch reached the live exchange once, on 2026-12-10: 20,300 requests, every month complete, every
-answer dated. The held-out fetch has never run.
+What was not checked before the run: the live exchange, and anything about real prices. The run itself then
+downloaded every 2020 to 2025 candle and validated it, and the reproduction above did so again.
