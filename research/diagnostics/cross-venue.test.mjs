@@ -8,8 +8,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {deflateRawSync, crc32} from 'node:zlib';
 import {assertDateAllowed, archiveUrl, verifyChecksum, unzipSingle, parseKlines, repriceAtVenue, HOST, fetchBytes,
-  runCrossVenue, Unreachable, Refused, archive} from './cross-venue.mjs';
+  runCrossVenue, reportWith, Unreachable, Refused, archive} from './cross-venue.mjs';
 import {checkStore} from './run.mjs';
+import {renderDiagnostics} from './render.mjs';
+import {stressCheckMatches} from './stress-crosscheck.mjs';
 import {reprice} from './repricer.mjs';
 import {FORMAT, SOURCE, manifestBounds} from '../dataset.mjs';
 import {COSTS} from '../settings.mjs';
@@ -191,5 +193,99 @@ test('the cache is checked against the published SHA-256 recorded in the committ
     // Online with nothing recorded (a first run): the cache's own published checksum is the check.
     const first = await archive('LINKUSDT', '2024-04-12', dir, false, forbidden, undefined);
     assert.equal(first.file.matchesRecorded, null);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+const committedJson = name => JSON.parse(readFileSync(new URL(`../results/${name}`, import.meta.url), 'utf8'));
+
+test('the report a cross-venue run writes keeps the comparison with PR #18\'s stress output', async () => {
+  const diag = committedJson('diagnostics.json'), cross = committedJson('cross-venue.json'), stress = committedJson('stress-crosscheck.json');
+  const committedReport = readFileSync(new URL('../DIAGNOSTICS.md', import.meta.url), 'utf8');
+  assert.ok(stressCheckMatches(diag, stress), 'the committed comparison belongs to the committed diagnostics');
+  // A run writes its report with that comparison, whatever its status. Here: an offline run with nothing cached,
+  // into a scratch folder.
+  const dir = mkdtempSync(join(tmpdir(), 'diag-report-'));
+  try {
+    const report = join(dir, 'DIAGNOSTICS.md');
+    const result = await runCrossVenue({cache: NO_CACHE, offline: true, out: null, report});
+    assert.equal(result.status, 'not-cached');
+    const written = readFileSync(report, 'utf8');
+    assert.equal(written, renderDiagnostics(diag, result, stress));
+    assert.match(written, /was compared with this record, figure by figure/);
+    assert.doesNotMatch(written, /No comparison of it with this record is included here/);
+    assert.match(written, /Not run: --offline was given and a needed file is not in the checked cache/);
+    assert.equal(written, reportWith(diag, result));
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+  // For the committed records it is the committed report: a rerun that gives the same numbers changes nothing.
+  assert.equal(reportWith(diag, cross), committedReport);
+});
+
+test('a run that stops early keeps the published SHA-256 values of the record it replaces, and later runs are held to them', async () => {
+  const committed = committedJson('cross-venue.json');
+  // Every published SHA-256 a record holds: of the files its run verified, and of those it carried over unreached.
+  const pins = record => new Map([...(record.carried ?? []), ...record.files.filter(f => f.verified === true)]
+    .map(f => [`${f.symbol} ${f.date}`, f.sha256]));
+  const expected = pins(committed);
+  assert.deepEqual([...expected.keys()].sort(), [...committed.dates].sort(), 'the committed record holds one for every file it needs');
+  assert.equal(expected.size, 28);
+  const dir = mkdtempSync(join(tmpdir(), 'diag-pins-'));
+  const kline = k => `${Date.UTC(2024, 0, 1) + k * 60000},1,1,1,${k + 1},1\n`;
+  const nameOf = url => url.split('/').at(-1).replace('.CHECKSUM', '');
+  // A stub archive host: serves the files it is given, each with a checksum file that matches it; a 503 otherwise.
+  const host = files => async url => {
+    const bytes = files.get(nameOf(url));
+    if (!bytes) return {ok: false, status: 503};
+    return {ok: true, status: 200, arrayBuffer: async () => (url.endsWith('.CHECKSUM') ? Buffer.from(`${sha256(bytes)}  ${nameOf(url)}\n`) : bytes)};
+  };
+  try {
+    // By default the run's output is the record it reads the recorded values from. Here both are a copy of it.
+    const record = join(dir, 'cross-venue.json'), same = {out: record, published: record, report: null};
+    writeFileSync(record, JSON.stringify(committed));
+    const stopped = await runCrossVenue({...same, cache: NO_CACHE, offline: true});
+    assert.equal(stopped.status, 'not-cached');
+    const after = JSON.parse(readFileSync(record, 'utf8'));
+    assert.deepEqual(pins(after), expected, 'no recorded value is lost');
+    assert.deepEqual([after.status, after.files.length, after.carried.length], ['not-cached', 0, 28]);
+    assert.match(after.carriedNote, /This run did not check it; a later run checks that file against it/);
+    // A second early stop, an outage this time, reads them from that record and keeps them again.
+    const down = await runCrossVenue({...same, cache: NO_CACHE, fetcher: host(new Map())});
+    assert.equal(down.status, 'unreachable');
+    assert.deepEqual(pins(JSON.parse(readFileSync(record, 'utf8'))), expected);
+    // They still bind. A file that matches the checksum file served beside it, but not the recorded value, is refused
+    // online, where a first run without a record would have accepted it.
+    const [symbol, date] = committed.dates[0].split(' '), first = `${symbol}-1m-${date}.zip`;
+    await assert.rejects(runCrossVenue({...same, cache: join(dir, 'cache-a'), fetcher: host(new Map([[first, zip(kline(0))]]))}),
+      /differs from the recorded published value/);
+    assert.deepEqual(pins(JSON.parse(readFileSync(record, 'utf8'))), expected, 'a refused run writes nothing');
+
+    // A run that reaches two files and is then cut off: those two are verified, the other 26 carried.
+    const names = committed.dates.map(d => d.split(' ')).map(([s, d]) => `${s}-1m-${d}.zip`);
+    const served = new Map([[names[0], zip(kline(1))], [names[1], zip(kline(2))]]);
+    const partial = join(dir, 'partial.json'), unreached = join(dir, 'unreached.json');
+    const synthetic = JSON.stringify({files: committed.files.map(f => {
+      const bytes = served.get(`${f.symbol}-1m-${f.date}.zip`);
+      return bytes ? {...f, sha256: sha256(bytes)} : f;
+    })});
+    writeFileSync(partial, synthetic); writeFileSync(unreached, synthetic);
+    const before = pins(JSON.parse(synthetic));
+    const cut = await runCrossVenue({out: partial, published: partial, report: null, cache: join(dir, 'cache-b'), fetcher: host(served)});
+    assert.equal(cut.status, 'unreachable');
+    const kept = JSON.parse(readFileSync(partial, 'utf8'));
+    assert.deepEqual(kept.files.map(f => [`${f.symbol} ${f.date}`, f.verified, f.matchesRecorded]),
+      committed.dates.slice(0, 2).map(key => [key, true, true]));
+    assert.equal(kept.carried.length, 26);
+    assert.ok(kept.carried.every(f => /^[0-9a-f]{64}$/.test(f.sha256) && f.verified === undefined), 'a carried value is not called verified');
+    assert.deepEqual(pins(kept), before);
+    // An offline run refuses a cached file that has no recorded value. Stop a run before its first file, so that
+    // every value in its record is a carried one: the two cached files are then read offline, each checked against
+    // its carried value, and the run gets as far as the third file, which is not in the cache.
+    const none = await runCrossVenue({out: unreached, published: unreached, report: null, cache: NO_CACHE, offline: true});
+    assert.equal(none.status, 'not-cached');
+    const offline = await runCrossVenue({out: null, published: unreached, report: null, cache: join(dir, 'cache-b'), offline: true});
+    assert.equal(offline.status, 'not-cached');
+    assert.match(offline.reason, new RegExp(`^${names[2].replaceAll('.', '\\.')}: not in the cache`));
+    assert.deepEqual(offline.files.map(f => [`${f.symbol} ${f.date}`, f.verified, f.matchesRecorded]),
+      committed.dates.slice(0, 2).map(key => [key, true, true]));
+    assert.deepEqual(pins(JSON.parse(readFileSync(unreached, 'utf8'))), before);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
