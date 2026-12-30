@@ -18,6 +18,7 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
 | `study.mjs`, `study-worker.mjs`, `settings.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
+| [`HELDOUT_CONTRACT.md`](HELDOUT_CONTRACT.md), `fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs`, `heldout-dataset.mjs`, `heldout-fetcher.mjs`, `test-store.mjs` | A 14-window held-out contract for `R-h5-l10-b160-s0` and its code: a fixed-range held-out fetch into `.heldout-data/`, a one-look run command, the power and false-pass tables, and the data layer they run on (separate from `dataset.mjs` and `fetch-candles.mjs`, which the study reads). **Superseded, never frozen or run:** on 2026-12-11 J chose the 24-window draft of PR #15 instead |
 | `zero-volume-rows.mjs` | Counts the store's zero-volume rows, read-only; its output is `results/zero-volume-rows.json` (below) |
 | `*.test.mjs` | The harness's own tests: `npm run test:research` |
 
