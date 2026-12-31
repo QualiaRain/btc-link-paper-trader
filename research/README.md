@@ -18,6 +18,8 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
 | `study.mjs`, `study-worker.mjs`, `settings.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
+| [`HELDOUT_CONTRACT.md`](HELDOUT_CONTRACT.md), `fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs`, `heldout-dataset.mjs`, `heldout-fetcher.mjs`, `test-store.mjs` | A 14-window held-out contract for `R-h5-l10-b160-s0` and its code: a fixed-range held-out fetch into `.heldout-data/`, a one-look run command, the power and false-pass tables, and the data layer they run on (separate from `dataset.mjs` and `fetch-candles.mjs`, which the study reads). **Superseded, never frozen or run:** on 2026-12-11 J chose the 24-window draft of PR #15 instead, and on 2026-12-30 stopped that one too |
+| [`HOLDOUT_R.md`](HOLDOUT_R.md) | The decision to stop the held-out test of `R-h5-l10-b160-s0`, and why. No such test was run |
 | `zero-volume-rows.mjs` | Counts the store's zero-volume rows, read-only; its output is `results/zero-volume-rows.json` (below) |
 | `*.test.mjs` | The harness's own tests: `npm run test:research` |
 
@@ -81,13 +83,13 @@ node research/study.mjs            # about two minutes on four cores
   commit `cf6f877`, in `research/HELDOUT_CONTRACT.md` ("A recorded accidental fetch, 2026-12-10"). A reviewer
   agent's mutation test reached the exchange. It fetched real BTC and LINK candles for months 2025-09 through at
   least 2026-06 into a temporary folder. By that agent's own account it opened no candle or receipt, ran no
-  simulation and deleted the folder. Grade: **Self-reported.** PR #15's draft `research/HOLDOUT_R.md` records the
-  same event and says J accepted this exposure on 2026-12-11. That too is an agent's account (**Self-reported**).
+  simulation and deleted the folder. Grade: **Self-reported.** PR #15's draft rules (commit `c637265`) record the
+  same event and say J accepted this exposure on 2026-12-11. That too is an agent's account (**Self-reported**).
   So data from 2025-09-30 on is still reserved for a held-out test, but some of it has been fetched once.
 - **Other data inside the held-out range.** The bundled sample, `data/sample.json`, runs from 2026-10-10 10:26 to
   2026-10-11 16:25 UTC (**Measured**, its `periodStart` and `periodEnd`). Earlier reports and the cost table below
   used it. Live mode shows current quotes, so anything seen in it also lies in the range (**Inferred**). So the
-  range is not wholly unseen. PR #15's draft of the held-out test states the same.
+  range is not wholly unseen. The draft rules of PR #15 (commit `c637265`) said the same.
 - **Zero-volume rows.** The exchange returned a row for every minute, including 1,307 BTC rows and 80,696 LINK rows
   with zero volume. Every one of these is flat: open, high, low and close are equal. They were kept as returned,
   which is what the protocol and the code already did. The PR #13 description says J chose this before the run.
