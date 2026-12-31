@@ -95,8 +95,9 @@ test('the summary headings are read from the numbers, not fixed', () => {
 // and, before that, /\*\*Run PR 15 with amendments fixed before the freeze\.\*\*/. Those caught a section that took
 // the decision for J or dropped one of the two courses. J has since decided (research/HOLDOUT_R.md on main), so a
 // section that still set out courses would be false. The assertions below catch a section that misstates the
-// decision, says more of J than that record does, gives a figure the records do not, or still reads as an open
-// choice. The last three assertions are the original ones, unchanged.
+// decision, names J in any sentence but the three listed, names PR #18 in any sentence but the two listed, changes
+// what is said of the fourth reason, gives a figure the records do not, or still reads as an open choice. The last
+// three assertions are the original ones, unchanged.
 test('the held-out section states the decision as the decision record gives it, and no open choice', () => {
   const held = sections(REPORT).get(HELD_OUT);
   assert.match(held, /^\*Evidence: the decision is as recorded in `research\/HOLDOUT_R\.md`\./);
@@ -104,6 +105,20 @@ test('the held-out section states the decision as the decision record gives it, 
   assert.match(held, /The rules were never frozen and the test was never run, so there is no evidence from new data about this setting, for or against\./);
   assert.match(held, /They do not show that the setting fails on new data\. The record's label stands as written\./);
   assert.doesNotMatch(held, /J faces|J decides|J chooses|if merged|is drafted|two courses|Stop the line/);
+  // Every sentence of the section that names J, and every one that names PR #18. A sentence added about either,
+  // or one of these changed or dropped, fails here.
+  const sentences = held.replace(/\n+/g, ' ').replace(/(^| )- /g, ' ').split(/(?<=\.\*?)\s+/).map(x => x.trim());
+  assert.deepEqual(sentences.filter(x => /\bJ\b/.test(x)), [
+    'J stopped the held-out test of this setting on 2026-12-30.',
+    '`research/HOLDOUT_R.md` records the decision and the reasons; it says an agent recommended stopping and J agreed.',
+    'Testing this setting again would need new rules and J\'s go-ahead (`research/HOLDOUT_R.md`).']);
+  assert.deepEqual(sentences.filter(x => x.includes('PR #18')), [
+    'PR #18, a proposal to harden the test, was closed without merging on 2026-12-31.',
+    'Why, read from the code (Inferred): the two bisections use different brackets and step counts, so they stop at ' +
+      'different points; the net under that share is summed by episode here and by trade in PR #18\'s script.']);
+  assert.ok(held.includes('Three of the four reasons in the decision record rest on figures in this report (Measured, confirmation windows):'));
+  assert.ok(held.includes('The fourth is not measured here. If the real gain were half the measured one, the planned test would have ' +
+    'missed it about two times in three (Self-reported: `research/HOLDOUT_R.md`, and the draft rules at commit c637265).'));
   // The decision record itself says what the section says of it.
   const record = read('../HOLDOUT_R.md');
   assert.match(record, /\*\*Status: STOPPED by J on 2026-12-30/);
