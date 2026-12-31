@@ -20,6 +20,26 @@ import {COSTS} from '../settings.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
+// Offline in this process whatever the code under test does: a regression that let an offline run, or a run without a
+// stub, fall back to the real fetch must fail its test, not contact the archive host. Loopback stays reachable. The
+// same guard as research/heldout.test.mjs.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, ...rest) => {
+  const {hostname, origin} = new URL(String(url));
+  if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`offline test: a request to ${origin} was attempted`);
+  return realFetch(url, ...rest);
+};
+
+// The first request carries a signal that is already aborted: without the guard Node's fetch rejects it with an
+// AbortError before any I/O, so this test fails without the guard and can never send the request.
+test('offline guard: a request to the archive host is refused before any I/O, also when no stub is given', async () => {
+  const url = archiveUrl('LINKUSDT', '2024-04-12').zip;
+  await assert.rejects(fetch(url, {signal: AbortSignal.abort()}), /^Error: offline test: a request to https:\/\/data\.binance\.vision was attempted$/);
+  // fetchBytes without a fetcher uses this process's fetch, so it meets the guard: an outage, after three tries.
+  await assert.rejects(fetchBytes(url), error => error instanceof Unreachable
+    && /offline test: a request to https:\/\/data\.binance\.vision was attempted$/.test(error.message));
+});
+
 test('dates: only whole days inside the exploration range; nothing at or after 2025-09-30', () => {
   assert.equal(assertDateAllowed('2025-09-29'), Date.UTC(2025, 8, 29));
   assert.equal(assertDateAllowed('2020-01-01'), Date.UTC(2020, 0, 1));
