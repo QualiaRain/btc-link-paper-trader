@@ -107,6 +107,23 @@ test('the committed record reproduced the study exactly before any diagnostic ra
   assert.equal(CROSS.replayCheckMaxDiff, 0);
 });
 
+test('a cross-venue record with a trade that lacks a Binance price gives no verdict on the venues', () => {
+  // The Binance summaries leave out the window of a trade without a price and the Coinbase ones keep it. With the
+  // same prices at both venues that alone reads as "lower at Binance", so such a record is reported as incomplete.
+  const partial = {...CROSS, missingTrades: 1,
+    perWindow: CROSS.perWindow.map(w => (w.index === 64 ? {...w, replay: null, sameSpend: null} : w))};
+  const report = renderDiagnostics(DIAG, partial, STRESS), summary = sections(report).get('Summary');
+  const eleven = sections(report).get('11. Cross-venue: Binance closes');
+  assert.doesNotMatch(summary, /\*\*(Lower|Not lower) at Binance closes/);
+  assert.match(summary, /\*\*Binance closes\.\*\* Not measured in this record: 1 of 58 trades lack a Binance price, so the venues were not compared \(section 11\)\./);
+  assert.match(eleven, /^\*Evidence: none; the comparison is incomplete\.\*\n\nIncomplete: 1 of 58 trades lack a Binance price in the checked files \(window 64\)\./);
+  assert.doesNotMatch(eleven, /\| Prices \| Mean \|/);
+  // The committed record has a price for every trade, so its verdict stands and its table is there.
+  assert.equal(CROSS.missingTrades, 0);
+  assert.match(sections(REPORT).get('Summary'), /\*\*Lower at Binance closes/);
+  assert.match(sections(REPORT).get('11. Cross-venue: Binance closes'), /\| Prices \| Mean \|/);
+});
+
 test('without a cross-venue record for the same trades, or when the host was not reached, the section says so', () => {
   const absent = renderDiagnostics(DIAG, null), other = renderDiagnostics(DIAG, {...CROSS, tradeSetSha256: 'another trade set'});
   for (const text of [absent, other]) {

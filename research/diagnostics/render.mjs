@@ -133,7 +133,10 @@ export function renderDiagnostics(d, cross = null, stress = null) {
         'which are not candles.'), '');
 
   // ---- Summary
-  const deepShare = tc.episodes.deep.share, ex = c && c.status === 'ran' ? c : null;
+  // The venues are compared only when every trade has a Binance price. With one missing, the Binance summaries leave
+  // out that trade's whole window and its points while the Coinbase ones keep them: two different samples.
+  const incomplete = Boolean(c && c.status === 'ran' && c.missingTrades > 0);
+  const deepShare = tc.episodes.deep.share, ex = c && c.status === 'ran' && !incomplete ? c : null;
   // The headings are read from the numbers (HOLDS below), not fixed strings, so other numbers print other verdicts.
   const holds = x => x.mean > 0 && x.p < HOLDS_P;
   const dflt = par.costs.default, widest = d.halfSpread.at(-1);
@@ -211,7 +214,9 @@ export function renderDiagnostics(d, cross = null, stress = null) {
           `${carrier.difference > premiumSum ? `, more than all ${premium.length} together` : ''}.` +
           (binanceBetter.length ? ` Binance did better on ${words(binanceBetter.map(x => `${x.date}, by ${Math.abs(x.difference).toFixed(2)} points`))}.` : '')
         : ` No trade day had Coinbase ${ex.premiumDays.thresholdPct}% or more from Binance at any minute.`)
-      : `- **Binance closes.** Not measured in this record: ${c ? `the cross-venue check did not run (${c.reason})` : 'the cross-venue check has not been run for this trade set'}.`,
+      : `- **Binance closes.** Not measured in this record: ${incomplete
+        ? `${c.missingTrades} of ${c.perTrade.length} trades lack a Binance price, so the venues were not compared (section 11)`
+        : c ? `the cross-venue check did not run (${c.reason})` : 'the cross-venue check has not been run for this trade set'}.`,
     '');
 
   // ---- Held-out
@@ -394,6 +399,13 @@ export function renderDiagnostics(d, cross = null, stress = null) {
         ? `Not run: --offline was given and a needed file is not in the checked cache (${c.reason}). Nothing from Binance ` +
           'enters this report.'
         : `Not run: the host ${c.host} could not be reached (${c.reason}). Nothing from Binance enters this report.`, '');
+  } else if (incomplete) {
+    const leftOut = c.perWindow.filter(w => w.sameSpend === null).map(w => String(w.index));
+    add(grade('none; the comparison is incomplete'), '',
+      `Incomplete: ${c.missingTrades} of ${c.perTrade.length} trades lack a Binance price in the checked files` +
+      `${leftOut.length ? ` (window${leftOut.length === 1 ? '' : 's'} ${words(leftOut)})` : ''}. The Binance figures ` +
+      'would leave those trades and their windows out while the Coinbase figures keep them, so the two venues are ' +
+      'not compared here. `research/results/cross-venue.json` keeps what was priced, trade by trade.', '');
   } else {
     const sm = c.summary, latest = c.files.map(f => f.date).sort().at(-1);
     add(grade(`Measured. Source: ${c.source}`), '',
