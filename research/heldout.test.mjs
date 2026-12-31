@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
+import {Worker} from 'node:worker_threads';
 import {fileURLToPath} from 'node:url';
 import {EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RESERVED_FROM, SOURCE, attemptLogs, bucketAllowed, loadSeries, rangeMonths,
   readManifest, storeCompleteness} from './heldout-dataset.mjs';
@@ -33,9 +34,14 @@ globalThis.fetch = async (url, ...rest) => {
   if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`offline test: a request to ${origin} was attempted`);
   return realFetch(url, ...rest);
 };
-// Spawned commands get a dead proxy, so they cannot reach the network either.
-const OFFLINE_ENV = {...process.env, HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9',
-  http_proxy: 'http://127.0.0.1:9', NODE_USE_ENV_PROXY: '1'};
+// Spawned commands and worker threads (research/test-store.mjs starts one per store) have a fetch of their own, which
+// the guard above does not cover: they get a dead proxy, so they cannot reach the network either. A worker reads it
+// from this process's environment when it starts. NO_PROXY is set here too: one inherited from the caller that
+// matched the exchange would send its requests around the dead proxy.
+const DEAD_PROXY = {HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9',
+  http_proxy: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', NODE_USE_ENV_PROXY: '1'};
+Object.assign(process.env, DEAD_PROXY);
+const OFFLINE_ENV = {...process.env};
 const never = async () => { throw new Error('a refused fetch made a request'); };
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -52,6 +58,19 @@ function tmp(t, prefix = 'heldout-test-') {
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   return dir;
 }
+
+// 127.0.0.2 is loopback too, but not on NO_PROXY, so it stands in for an outside host: with the dead proxy the refused
+// connection is the proxy's (127.0.0.1:9), without it 127.0.0.2's own. Neither leaves the machine.
+test('offline guard: a worker thread and a spawned command get the dead proxy, whatever NO_PROXY the caller had', async () => {
+  for (const key of Object.keys(DEAD_PROXY)) assert.equal(process.env[key], DEAD_PROXY[key], key);
+  assert.deepEqual([OFFLINE_ENV.NO_PROXY, OFFLINE_ENV.no_proxy], ['127.0.0.1,localhost', '127.0.0.1,localhost']);
+  const code = "fetch('https://127.0.0.2:2/').then(() => 'answered', error => String(error.cause?.address)).then(TELL)";
+  const inWorker = await new Promise((resolve, reject) => new Worker(code.replace('TELL', "text => require('node:worker_threads').parentPort.postMessage(text)"),
+    {eval: true, execArgv: [], stderr: true}).once('message', resolve).once('error', reject));
+  assert.equal(inWorker, '127.0.0.1');
+  const inChild = spawnSync(process.execPath, ['-e', code.replace('TELL', 'console.log')], {encoding: 'utf8', timeout: 20000, env: OFFLINE_ENV});
+  assert.equal(inChild.stdout, '127.0.0.1\n');
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 // The pinned setting, the contract's text, the windows.
