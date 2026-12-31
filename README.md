@@ -61,7 +61,7 @@ Public snapshots do not establish executable orders. Latency, queue position, ma
 
 ## Python backend and TypeScript client (runs locally)
 
-The same app also exists as a Python backend (replay, forecasts, accounting and the report card behind a versioned `/v1` API) and a TypeScript frontend that calls it. It lives in `backend/`, `web/`, `contract/` and `parity/`, with deterministic parity tests against the JavaScript engine. The Pages app above is unchanged. GitHub Pages cannot host Python, and this version is **local only by design**: it has no login or rate limits, so it listens on 127.0.0.1 and should not be exposed.
+The same app also exists as a Python backend (replay, forecasts, accounting and the report card behind a versioned `/v1` API) and a TypeScript frontend that calls it. It lives in `backend/`, `web/`, `contract/` and `parity/`, with deterministic parity tests against the JavaScript engine. The Pages app above is not replaced: it still runs on the JavaScript engine. GitHub Pages cannot host Python, and this version is **local only by design**: it has no login or rate limits, so it listens on 127.0.0.1 and should not be exposed.
 
 With Python 3.11+ and Node.js 22+:
 
