@@ -18,7 +18,7 @@ import {ASSETS, EXPLORATION_FROM, MINUTE, RESERVED_FROM, SOURCE as DATASET_SOURC
   publicManifest, receiptsSummary, seriesFromRows, storeCompleteness} from './dataset.mjs';
 
 // Offline in this process whatever the code under test does and whenever it does it: work that a failed test leaves
-// running finds this fetch, not the real one. Loopback stays reachable. The same guard as research/heldout.test.mjs.
+// running finds this fetch, not the real one. Loopback stays reachable.
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, ...rest) => {
   const {hostname, origin} = new URL(String(url));

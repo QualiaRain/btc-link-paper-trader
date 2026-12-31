@@ -1,6 +1,11 @@
 # Held-out contract: does the reversed five-minute setting make money on untouched data?
 
-> **Status: PROPOSED, not frozen, not run.** Authorization level: agent proposal (Claude Code, 2026-12-10), written
+> **Status: SUPERSEDED, never frozen, never run; its code was removed on 2026-12-31 at J's request.** The commands and
+> files named below (`fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs`, `heldout-dataset.mjs`,
+> `heldout-fetcher.mjs`, `test-store.mjs` and their tests) are no longer in the repository; they are in its history at
+> commit `3272bc7`. This text is kept because `research/DIAGNOSTICS.md` cites its one-minute delay. The decision to
+> stop testing this setting is in `research/HOLDOUT_R.md`. What follows is the proposal as it stood:
+> **PROPOSED, not frozen, not run.** Authorization level: agent proposal (Claude Code, 2026-12-10), written
 > at J's request ("draft the test rules") after `research/RESULTS.md` (commit `6fbfbc3`) labelled one setting
 > *confirmed and cost-robust; more than a share of buy-and-hold: yes*. That label justifies writing this contract
 > and nothing more (`research/PROTOCOL.md`, "What a result would and would not establish").

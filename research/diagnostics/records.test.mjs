@@ -24,9 +24,10 @@ const sha256 = file => createHash('sha256').update(readFileSync(join(ROOT, file)
 const record = name => JSON.parse(readFileSync(join(ROOT, 'research/results', name), 'utf8'));
 
 export const CHANGED_SINCE = Object.freeze({
-  'research/fastsim.mjs': {sha256: 'ab0542e95d22f329543462e741f9e3cd529c28d9baf6b601982435fbc219e343',
+  'research/fastsim.mjs': {sha256: '391734e224059c6a370b08a2aaab1907d19a3f83f0d08bc50757d2dae72c3e64',
     why: 'PR #19 added a `delayed` option. With it off the file takes the branches it took before, and ' +
-      'research/diagnostics/run.mjs never sets it.'},
+      'research/diagnostics/run.mjs never sets it. Since then one comment names the test file that now holds the ' +
+      'delay\'s hand-computed cases (research/fastsim-delay.test.mjs); no code changed.'},
   'research/diagnostics/variant-sim.mjs': {sha256: 'f8e9469d32278c5e5701681ecaddd254100aea044b227978e609ed9550a849ef',
     why: 'How an open position is marked when detail is asked for with a half-spread variant, and comments. ' +
       'research/diagnostics/run.mjs never asks for detail, and only mark() reads the new value.'},
