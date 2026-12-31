@@ -20,8 +20,10 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
 | [`HELDOUT_CONTRACT.md`](HELDOUT_CONTRACT.md), `fetch-heldout.mjs`, `heldout-run.mjs`, `heldout-power.mjs`, `heldout-dataset.mjs`, `heldout-fetcher.mjs`, `test-store.mjs` | A 14-window held-out contract for `R-h5-l10-b160-s0` and its code: a fixed-range held-out fetch into `.heldout-data/`, a one-look run command, the power and false-pass tables, and the data layer they run on (separate from `dataset.mjs` and `fetch-candles.mjs`, which the study reads). **Superseded, never frozen or run:** on 2026-12-11 J chose the 24-window draft of PR #15 instead, and on 2026-12-30 stopped that one too |
 | [`HOLDOUT_R.md`](HOLDOUT_R.md) | The decision to stop the held-out test of `R-h5-l10-b160-s0`, and why. No such test was run |
+| [`DIAGNOSTICS.md`](DIAGNOSTICS.md), `results/diagnostics.json`, `results/cross-venue.json`, `results/stress-crosscheck.json` | Diagnostics of `R-h5-l10-b160-s0` on the exploration windows, made after the study and before the held-out test was stopped: delay, spreads, fees, decision-grid phase, concentration, and the same trades at Binance closes. Data already seen: not evidence of skill, and no change to the record's label |
+| `diagnostics/` | The scripts that make them. `run.mjs` needs the complete candle store and never fetches. `cross-venue.mjs` fetches Binance daily files for the trade dates only, none from 2025-09-30 on. `stress-crosscheck.mjs` compares the record with the output of PR #18, which was closed without merging. `render.mjs` writes the report from the records |
 | `zero-volume-rows.mjs` | Counts the store's zero-volume rows, read-only; its output is `results/zero-volume-rows.json` (below) |
-| `*.test.mjs` | The harness's own tests: `npm run test:research` |
+| `*.test.mjs`, `diagnostics/*.test.mjs` | The harness's own tests: `npm run test:research` |
 
 ## Run it
 
@@ -62,13 +64,13 @@ node research/study.mjs            # about two minutes on four cores
 - **The recorded run.** Started 2026-12-10T16:26:15Z on commit `0a2a09f` and merged in PR #13 as `RESULTS.md` and
   `results/exploration.json`. The store had every month from 2020-01 to 2025-09 for both assets, with 20,300
   receipts, all from the exchange.
-- **A second run, not on `main`.** Another session ran the study again at 2026-12-10T17:29:17Z on its own version of
+- **A second run, in `main`'s history but not among its files.** Another session ran the study again at 2026-12-10T17:29:17Z on its own version of
   the harness (commit `61e6be1`, with an earlier text of the protocol). That record is commit `6fbfbc3` on branch
   `claude/inspiring-knuth-15bl7t`. Its record says "Deviations: none". It chose the same five nominees and
   reproduced every shared number exactly. It cannot have changed the nominees, which are chosen on the design windows
-  alone. Grade: **Measured** (both records compared on 2026-12-12). That record lives only on that branch: no tag,
-  pull request or `main` commit holds `6fbfbc3` (**Measured**: `git for-each-ref --contains 6fbfbc3` over all
-  branches and pull request heads, 2026-12-12). If the branch is deleted, the record can be lost. J may want to tag it, for example as `exploration-second-run`.
+  alone. Grade: **Measured** (both records compared on 2026-12-12). Commit `6fbfbc3` has been in `main`'s history
+  since PR #19 merged (**Measured**: `git merge-base --is-ancestor 6fbfbc3 origin/main`, 2026-12-31), so deleting
+  the branch no longer loses it. The files on `main` are the recorded run's.
 - **Independent reproduction.** On 2026-12-12 the candle store was downloaded again from the exchange and the study
   was rerun at `0a2a09f`. Every candle month's SHA-256 and every result matched the committed record. Only download
   times, receipt hashes (which cover each response's raw bytes, so a fresh download changes them), timings, and the
@@ -76,9 +78,11 @@ node research/study.mjs            # about two minutes on four cores
 - **One look.** Both later runs recomputed the confirmation windows, the second run on its own version of the code
   and the 2026-12-12 rerun on the same code with candles downloaded again; both matched every shared number, so
   neither changed what was learned, but the protocol meant the confirmation windows to be looked at once, and both
-  are recorded here. Later diagnostic runs also recomputed the confirmation windows: PR #17's diagnostics and
-  PR #18's amendment and stress scripts, which are in this repository only if those PRs are merged. Each reads the
-  record and writes only its own output files, so none can change the label (**Inferred** from their code).
+  are recorded here. Later diagnostic runs also recomputed the confirmation windows: the diagnostics of PR #17
+  (`diagnostics/`, report in [`DIAGNOSTICS.md`](DIAGNOSTICS.md)), and the amendment and stress scripts of PR #18.
+  PR #18 was closed without merging on 2026-12-31, so its scripts are not on `main`. `HOLDOUT_R.md` also reports a
+  check by separate code on 2026-12-30 (**Self-reported**). The scripts of both PRs read the record and write only
+  their own output files, so none can change the label (**Inferred** from their code).
 - **An accidental fetch from the held-out range, 2026-12-10.** Branch `claude/inspiring-knuth-15bl7t` records it at
   commit `cf6f877`, in `research/HELDOUT_CONTRACT.md` ("A recorded accidental fetch, 2026-12-10"). A reviewer
   agent's mutation test reached the exchange. It fetched real BTC and LINK candles for months 2025-09 through at
@@ -100,7 +104,7 @@ node research/study.mjs            # about two minutes on four cores
   priced from such a minute had no trade behind its price. Grade: **Measured** for all the counts in this and the
   bullet above (`node research/zero-volume-rows.mjs` on 2026-12-12, output in
   [`results/zero-volume-rows.json`](results/zero-volume-rows.json); all 138 month files match the SHA-256s in
-  `results/exploration.json`). PR #17's `research/DIAGNOSTICS.md` (section 8) reports that
+  `results/exploration.json`). [`DIAGNOSTICS.md`](DIAGNOSTICS.md) (section 8) reports that
   none of the 58 confirmation trades of `R-h5-l10-b160-s0` fills on such a row or has one in its lookback, and
   that 1 of its 490 design trades fills on one (**Measured** there).
 

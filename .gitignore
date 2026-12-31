@@ -10,4 +10,5 @@ web/public/assets/
 .paper-trail-data/
 *.egg-info/
 .research-data/
+.research-data-binance/
 .heldout-data/

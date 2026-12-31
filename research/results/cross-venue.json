@@ -1,0 +1,2123 @@
+{
+ "format": "paper-trail-cross-venue-v1",
+ "source": "Binance spot one-minute klines, public daily archives at https://data.binance.vision (LINKUSDT, BTCUSDT), each file checked against its published SHA-256",
+ "host": "data.binance.vision",
+ "code": [
+  {
+   "file": "research/diagnostics/cross-venue.mjs",
+   "sha256": "faa8d185d738d7084fafb64997b1f34760bebc374b6c7378cab45c6885749a51"
+  },
+  {
+   "file": "research/diagnostics/repricer.mjs",
+   "sha256": "2e494fd03cf854cd688a56c1b7ddad5de89dc3c166ae01e961551821a572a751"
+  }
+ ],
+ "tradeSetSha256": "185a370dda1a321cdf0a3e655c9c6937cf4b47439f42fc9f4366467e18088c72",
+ "alignment": "A Coinbase candle stamped with its close time T is matched with the Binance kline that opens at T - 60 s.",
+ "checksums": "files[].sha256 is the SHA-256 Binance published beside each file (.CHECKSUM), checked against its bytes. A later run checks every file against the value recorded here (matchesRecorded); an offline run requires one.",
+ "dates": [
+  "BTCUSDT 2024-01-03",
+  "BTCUSDT 2024-01-09",
+  "BTCUSDT 2024-04-13",
+  "BTCUSDT 2024-08-05",
+  "BTCUSDT 2024-12-05",
+  "LINKUSDT 2023-11-09",
+  "LINKUSDT 2023-12-11",
+  "LINKUSDT 2024-01-03",
+  "LINKUSDT 2024-02-28",
+  "LINKUSDT 2024-03-05",
+  "LINKUSDT 2024-04-12",
+  "LINKUSDT 2024-04-13",
+  "LINKUSDT 2024-06-07",
+  "LINKUSDT 2024-06-18",
+  "LINKUSDT 2024-07-05",
+  "LINKUSDT 2024-08-05",
+  "LINKUSDT 2024-09-04",
+  "LINKUSDT 2024-11-23",
+  "LINKUSDT 2024-12-02",
+  "LINKUSDT 2024-12-09",
+  "LINKUSDT 2025-01-20",
+  "LINKUSDT 2025-02-03",
+  "LINKUSDT 2025-02-12",
+  "LINKUSDT 2025-02-24",
+  "LINKUSDT 2025-03-14",
+  "LINKUSDT 2025-04-07",
+  "LINKUSDT 2025-05-09",
+  "LINKUSDT 2025-08-14"
+ ],
+ "status": "ran",
+ "files": [
+  {
+   "symbol": "BTCUSDT",
+   "date": "2024-01-03",
+   "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-01-03.zip",
+   "sha256": "c61aa8a6012d7d9805e8e8f80b34b5d77e581a83993dd457ae12573f0cc1f73b",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "BTCUSDT",
+   "date": "2024-01-09",
+   "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-01-09.zip",
+   "sha256": "22d330d207cb85d6cab80eda9f954e41dac4138e574d7b7c135b8fc38762aad3",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "BTCUSDT",
+   "date": "2024-04-13",
+   "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-04-13.zip",
+   "sha256": "95d841fa7146d0563306132b7357583bfbf16a4a80dcc4e6598d5b2b4514fabd",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "BTCUSDT",
+   "date": "2024-08-05",
+   "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-08-05.zip",
+   "sha256": "42658cf9b1e2bf4d11c6888a597c7a4c9c2a59bbdac8556aacaf9e413a1a239a",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "BTCUSDT",
+   "date": "2024-12-05",
+   "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-12-05.zip",
+   "sha256": "f92e9b8fcdf55ae0cf647880715962752ffead5c4a9d73a4e77beaa90e441f53",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2023-11-09",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2023-11-09.zip",
+   "sha256": "9ff097e42ff1ab8084836a98cb96c8e2eda229c27d9651fb9df8ee7cbd508285",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2023-12-11",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2023-12-11.zip",
+   "sha256": "025891e2795f5243606e1b4032a509e9995b6fc719c1ad17c887968be2d5cbd5",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-01-03",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-01-03.zip",
+   "sha256": "c83cedac85161b2147a32f444bef7f7f5592575d3b9c1573fcf38fd0432bc47f",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-02-28",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-02-28.zip",
+   "sha256": "4b71bc1209e476b0ed8e6f1541b7cb87d4bbaa25df45046ca4ad34a3bf111f4b",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-03-05",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-03-05.zip",
+   "sha256": "4887d8f81d0a4b8a79a789a1bf1a1c781e4d3c365b820e7f2bb92b9b0271f2ff",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-04-12",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-04-12.zip",
+   "sha256": "0c27a1793d750cc7f4e86acb82e771d4530de9fd3a348c40e6c5ceff5c51b1ac",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-04-13",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-04-13.zip",
+   "sha256": "60202984d840c75a57e4c9a6d99665d9f2dfe2cae6e4d82265c97077e09efd02",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-06-07",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-06-07.zip",
+   "sha256": "b40b9a143c12043ef3c7c056aa6e70235ee9155aab81ebb0746375a4b9df0301",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-06-18",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-06-18.zip",
+   "sha256": "5b2b3439a4e9342f511b616052b77c8c05a53b5e1bd59f2cd63286506d7e337f",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-07-05",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-07-05.zip",
+   "sha256": "633d68328610c25c38f7fe4b21de2a16f1407ed26f9632db79d52ac916e211a7",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-08-05",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-08-05.zip",
+   "sha256": "8a8e2a3e3c190323d30d472c52adca567cb6ba653b6afbb496316377ee48b5b1",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-09-04",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-09-04.zip",
+   "sha256": "ea59ef311b17bac727157068ce4f38f4ef20916ecb57e45847e92200f924c7bf",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-11-23",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-11-23.zip",
+   "sha256": "e75cd18ef63232560ad36964c54a24f4601e999dc3485786b807429dc902dd01",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-12-02",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-12-02.zip",
+   "sha256": "1495b86705dcdd82391e86535cfd5feab81eb78fc2fb31a3a38e5c8289d419ec",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2024-12-09",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2024-12-09.zip",
+   "sha256": "32a4fbae356c2b21df117a9fd4e46d1545a3c972d08b99f456588395c64e4435",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-01-20",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-01-20.zip",
+   "sha256": "f3dd5f7841c89f3f426448a0319b1ebf7f16de7819fb40e6a604ad7d6b6be502",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-02-03",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-02-03.zip",
+   "sha256": "95524deccc44999fa54e019c4630d07aad99092045189969188259ed80c7f474",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-02-12",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-02-12.zip",
+   "sha256": "d3a62b5f1cb9f18d4e0143aa5af7c029814f51c9ec97863a6b8b93ef7478d871",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-02-24",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-02-24.zip",
+   "sha256": "53b4449c7c92a72a3de9e52912bdc9955d4b4b7a55115b71070bc60b66142aa5",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-03-14",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-03-14.zip",
+   "sha256": "9476e472f4bc0f882a36250577da7981ee19679bbcc2b2b78a3309da55bfeeaf",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-04-07",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-04-07.zip",
+   "sha256": "480a6d9c9de19d8b7102baa984dfc6f716d5a4c99cdb859dfd4c5892cf5059ce",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-05-09",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-05-09.zip",
+   "sha256": "30a216e3efcad3fd13d442023faf7a0f5c3d1c2713a44939f94ab0d79729d7db",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  },
+  {
+   "symbol": "LINKUSDT",
+   "date": "2025-08-14",
+   "url": "https://data.binance.vision/data/spot/daily/klines/LINKUSDT/1m/LINKUSDT-1m-2025-08-14.zip",
+   "sha256": "3bc9bfc2ab5ec6da88e3f401a5103ab1a561bc2e04026fc3fcd34e31f54b6566",
+   "verified": true,
+   "matchesRecorded": true,
+   "rows": 1440
+  }
+ ],
+ "missingTrades": 0,
+ "perTrade": [
+  {
+   "window": 50,
+   "asset": "LINK",
+   "entry": "2023-11-09T16:15:00.000Z",
+   "exit": "2023-11-09T16:20:00.000Z",
+   "coinbase": {
+    "entry": 14.348,
+    "exit": 14.603,
+    "pnlPct": 0.8174313627190714
+   },
+   "venue": {
+    "entry": 14.377,
+    "exit": 14.379,
+    "pnlPct": -0.06300520124267184
+   },
+   "premiumPct": {
+    "entry": -0.2017110662864252,
+    "exit": 1.5578273871618364
+   }
+  },
+  {
+   "window": 51,
+   "asset": "LINK",
+   "entry": "2023-12-11T02:15:00.000Z",
+   "exit": "2023-12-11T02:20:00.000Z",
+   "coinbase": {
+    "entry": 14.609,
+    "exit": 15.106,
+    "pnlPct": 1.6286754621860269
+   },
+   "venue": {
+    "entry": 14.548,
+    "exit": 14.932,
+    "pnlPct": 1.2479716322038814
+   },
+   "premiumPct": {
+    "entry": 0.4193016222161061,
+    "exit": 1.1652826145191586
+   }
+  },
+  {
+   "window": 51,
+   "asset": "LINK",
+   "entry": "2023-12-11T02:20:00.000Z",
+   "exit": "2023-12-11T02:25:00.000Z",
+   "coinbase": {
+    "entry": 15.106,
+    "exit": 15.079,
+    "pnlPct": -0.16178721993040882
+   },
+   "venue": {
+    "entry": 14.932,
+    "exit": 14.942,
+    "pnlPct": -0.03710741208093341
+   },
+   "premiumPct": {
+    "entry": 1.1652826145191586,
+    "exit": 0.9168785972426763
+   }
+  },
+  {
+   "window": 52,
+   "asset": "BTC",
+   "entry": "2024-01-03T12:10:00.000Z",
+   "exit": "2024-01-03T12:15:00.000Z",
+   "coinbase": {
+    "entry": 40899.19,
+    "exit": 41908.62,
+    "pnlPct": 1.162368963894386
+   },
+   "venue": {
+    "entry": 40887.99,
+    "exit": 41872.16,
+    "pnlPct": 1.1318604685328304
+   },
+   "premiumPct": {
+    "entry": 0.027391906523166476,
+    "exit": 0.0870745621911917
+   }
+  },
+  {
+   "window": 52,
+   "asset": "LINK",
+   "entry": "2024-01-03T12:10:00.000Z",
+   "exit": "2024-01-03T12:15:00.000Z",
+   "coinbase": {
+    "entry": 13.729,
+    "exit": 13.521,
+    "pnlPct": -0.8264118143655708
+   },
+   "venue": {
+    "entry": 12.774,
+    "exit": 13.173,
+    "pnlPct": 1.4896301203247253
+   },
+   "premiumPct": {
+    "entry": 7.4761233756067025,
+    "exit": 2.641767251195626
+   }
+  },
+  {
+   "window": 52,
+   "asset": "LINK",
+   "entry": "2024-01-03T12:15:00.000Z",
+   "exit": "2024-01-03T12:20:00.000Z",
+   "coinbase": {
+    "entry": 13.521,
+    "exit": 14.092,
+    "pnlPct": 2.0454740207714677
+   },
+   "venue": {
+    "entry": 13.173,
+    "exit": 13.427,
+    "pnlPct": 0.8957928138191223
+   },
+   "premiumPct": {
+    "entry": 2.641767251195626,
+    "exit": 4.95270723169734
+   }
+  },
+  {
+   "window": 52,
+   "asset": "BTC",
+   "entry": "2024-01-09T21:25:00.000Z",
+   "exit": "2024-01-09T21:30:00.000Z",
+   "coinbase": {
+    "entry": 46075.58,
+    "exit": 45907.43,
+    "pnlPct": -0.2581728716840018
+   },
+   "venue": {
+    "entry": 46112,
+    "exit": 45887.67,
+    "pnlPct": -0.3203058651876012
+   },
+   "premiumPct": {
+    "entry": -0.07898160999305626,
+    "exit": 0.04306167648084891
+   }
+  },
+  {
+   "window": 54,
+   "asset": "LINK",
+   "entry": "2024-02-28T17:35:00.000Z",
+   "exit": "2024-02-28T17:40:00.000Z",
+   "coinbase": {
+    "entry": 18.973,
+    "exit": 18.921,
+    "pnlPct": -0.2067961487688194
+   },
+   "venue": {
+    "entry": 18.826,
+    "exit": 18.811,
+    "pnlPct": -0.10973381057680087
+   },
+   "premiumPct": {
+    "entry": 0.7808350154042243,
+    "exit": 0.584764233693047
+   }
+  },
+  {
+   "window": 54,
+   "asset": "LINK",
+   "entry": "2024-02-28T17:40:00.000Z",
+   "exit": "2024-02-28T17:45:00.000Z",
+   "coinbase": {
+    "entry": 18.921,
+    "exit": 19.272,
+    "pnlPct": 0.8545213755443115
+   },
+   "venue": {
+    "entry": 18.811,
+    "exit": 19.206,
+    "pnlPct": 0.9764742252781169
+   },
+   "premiumPct": {
+    "entry": 0.584764233693047,
+    "exit": 0.3436426116838476
+   }
+  },
+  {
+   "window": 54,
+   "asset": "LINK",
+   "entry": "2024-03-05T20:00:00.000Z",
+   "exit": "2024-03-05T20:05:00.000Z",
+   "coinbase": {
+    "entry": 17.782,
+    "exit": 18.1,
+    "pnlPct": 0.8282911840407451
+   },
+   "venue": {
+    "entry": 17.738,
+    "exit": 18.06,
+    "pnlPct": 0.8418528272440473
+   },
+   "premiumPct": {
+    "entry": 0.24805502311422423,
+    "exit": 0.22148394241419123
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-12T17:30:00.000Z",
+   "exit": "2024-04-12T17:35:00.000Z",
+   "coinbase": {
+    "entry": 16.285,
+    "exit": 16.169,
+    "pnlPct": -0.4256087265425094
+   },
+   "venue": {
+    "entry": 15.993,
+    "exit": 16.153,
+    "pnlPct": 0.42956800504244663
+   },
+   "premiumPct": {
+    "entry": 1.8257987869692904,
+    "exit": 0.0990528075280217
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-12T18:35:00.000Z",
+   "exit": "2024-04-12T18:40:00.000Z",
+   "coinbase": {
+    "entry": 15.241,
+    "exit": 15.538,
+    "pnlPct": 0.8991879814808101
+   },
+   "venue": {
+    "entry": 15,
+    "exit": 14.258,
+    "pnlPct": -2.5290144005553694
+   },
+   "premiumPct": {
+    "entry": 1.6066666666666674,
+    "exit": 8.977416187403575
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-12T19:05:00.000Z",
+   "exit": "2024-04-12T19:10:00.000Z",
+   "coinbase": {
+    "entry": 14.636,
+    "exit": 14.52,
+    "pnlPct": -0.4678851162389151
+   },
+   "venue": {
+    "entry": 14.282,
+    "exit": 14.271,
+    "pnlPct": -0.1089205544201722
+   },
+   "premiumPct": {
+    "entry": 2.4786444475563663,
+    "exit": 1.7447971410552876
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-12T19:10:00.000Z",
+   "exit": "2024-04-12T19:15:00.000Z",
+   "coinbase": {
+    "entry": 14.52,
+    "exit": 14.553,
+    "pnlPct": 0.043528838197016737
+   },
+   "venue": {
+    "entry": 14.271,
+    "exit": 14.196,
+    "pnlPct": -0.33237298123662967
+   },
+   "premiumPct": {
+    "entry": 1.7447971410552876,
+    "exit": 2.5147928994083024
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-12T19:30:00.000Z",
+   "exit": "2024-04-12T19:35:00.000Z",
+   "coinbase": {
+    "entry": 14.254,
+    "exit": 14.443,
+    "pnlPct": 0.5923847079037217
+   },
+   "venue": {
+    "entry": 14.136,
+    "exit": 14.368,
+    "pnlPct": 0.749869753090191
+   },
+   "premiumPct": {
+    "entry": 0.8347481607243967,
+    "exit": 0.5219933184855252
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-13T20:00:00.000Z",
+   "exit": "2024-04-13T20:05:00.000Z",
+   "coinbase": {
+    "entry": 13.457,
+    "exit": 13.431,
+    "pnlPct": -0.16748763392008642
+   },
+   "venue": {
+    "entry": 13.446,
+    "exit": 13.418,
+    "pnlPct": -0.17504146210669672
+   },
+   "premiumPct": {
+    "entry": 0.08180871634688724,
+    "exit": 0.09688478163660807
+   }
+  },
+  {
+   "window": 55,
+   "asset": "BTC",
+   "entry": "2024-04-13T20:10:00.000Z",
+   "exit": "2024-04-13T20:15:00.000Z",
+   "coinbase": {
+    "entry": 61960.02,
+    "exit": 62718.04,
+    "pnlPct": 0.5434585810036993
+   },
+   "venue": {
+    "entry": 61742.47,
+    "exit": 62543,
+    "pnlPct": 0.5801611799701278
+   },
+   "premiumPct": {
+    "entry": 0.35235065911680685,
+    "exit": 0.27987144844348055
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-13T20:10:00.000Z",
+   "exit": "2024-04-13T20:15:00.000Z",
+   "coinbase": {
+    "entry": 12.392,
+    "exit": 12.583,
+    "pnlPct": 0.7029463808276774
+   },
+   "venue": {
+    "entry": 12.26,
+    "exit": 12.502,
+    "pnlPct": 0.9199587691093005
+   },
+   "premiumPct": {
+    "entry": 1.0766721044045635,
+    "exit": 0.6478963365861512
+   }
+  },
+  {
+   "window": 55,
+   "asset": "LINK",
+   "entry": "2024-04-13T20:15:00.000Z",
+   "exit": "2024-04-13T20:20:00.000Z",
+   "coinbase": {
+    "entry": 12.583,
+    "exit": 12.573,
+    "pnlPct": -0.11151782338445741
+   },
+   "venue": {
+    "entry": 12.502,
+    "exit": 12.349,
+    "pnlPct": -0.692713781078532
+   },
+   "premiumPct": {
+    "entry": 0.6478963365861512,
+    "exit": 1.813912057656486
+   }
+  },
+  {
+   "window": 57,
+   "asset": "LINK",
+   "entry": "2024-06-07T18:05:00.000Z",
+   "exit": "2024-06-07T18:10:00.000Z",
+   "coinbase": {
+    "entry": 16.052,
+    "exit": 16.079,
+    "pnlPct": 0.014032985325275148
+   },
+   "venue": {
+    "entry": 15.755,
+    "exit": 16.091,
+    "pnlPct": 0.9948853105775868
+   },
+   "premiumPct": {
+    "entry": 1.8851158362424458,
+    "exit": -0.07457584985396393
+   }
+  },
+  {
+   "window": 57,
+   "asset": "LINK",
+   "entry": "2024-06-07T18:10:00.000Z",
+   "exit": "2024-06-07T18:15:00.000Z",
+   "coinbase": {
+    "entry": 16.079,
+    "exit": 15.641,
+    "pnlPct": -1.430271206552368
+   },
+   "venue": {
+    "entry": 16.091,
+    "exit": 15.425,
+    "pnlPct": -2.1368354327843564
+   },
+   "premiumPct": {
+    "entry": -0.07457584985396393,
+    "exit": 1.4003241491085783
+   }
+  },
+  {
+   "window": 58,
+   "asset": "LINK",
+   "entry": "2024-06-18T01:45:00.000Z",
+   "exit": "2024-06-18T01:50:00.000Z",
+   "coinbase": {
+    "entry": 13.098,
+    "exit": 13.341,
+    "pnlPct": 0.8563737505685822
+   },
+   "venue": {
+    "entry": 13.064,
+    "exit": 13.335,
+    "pnlPct": 0.9657993792937192
+   },
+   "premiumPct": {
+    "entry": 0.260257195345992,
+    "exit": 0.04499437570302245
+   }
+  },
+  {
+   "window": 58,
+   "asset": "LINK",
+   "entry": "2024-06-18T01:50:00.000Z",
+   "exit": "2024-06-18T01:55:00.000Z",
+   "coinbase": {
+    "entry": 13.341,
+    "exit": 13.44,
+    "pnlPct": 0.30314051472076925
+   },
+   "venue": {
+    "entry": 13.335,
+    "exit": 13.453,
+    "pnlPct": 0.37505931808441667
+   },
+   "premiumPct": {
+    "entry": 0.04499437570302245,
+    "exit": -0.09663272132609535
+   }
+  },
+  {
+   "window": 58,
+   "asset": "LINK",
+   "entry": "2024-07-05T03:00:00.000Z",
+   "exit": "2024-07-05T03:05:00.000Z",
+   "coinbase": {
+    "entry": 11.443,
+    "exit": 11.487,
+    "pnlPct": 0.12345231869291524
+   },
+   "venue": {
+    "entry": 11.372,
+    "exit": 11.489,
+    "pnlPct": 0.44889602789775573
+   },
+   "premiumPct": {
+    "entry": 0.6243404854027412,
+    "exit": -0.01740795543564433
+   }
+  },
+  {
+   "window": 58,
+   "asset": "LINK",
+   "entry": "2024-07-05T03:05:00.000Z",
+   "exit": "2024-07-05T03:10:00.000Z",
+   "coinbase": {
+    "entry": 11.487,
+    "exit": 11.309,
+    "pnlPct": -0.8544797947348457
+   },
+   "venue": {
+    "entry": 11.489,
+    "exit": 11.298,
+    "pnlPct": -0.9115649187672579
+   },
+   "premiumPct": {
+    "entry": -0.01740795543564433,
+    "exit": 0.09736236502035922
+   }
+  },
+  {
+   "window": 59,
+   "asset": "LINK",
+   "entry": "2024-08-05T01:10:00.000Z",
+   "exit": "2024-08-05T01:15:00.000Z",
+   "coinbase": {
+    "entry": 9.77,
+    "exit": 9.704,
+    "pnlPct": -0.40724715861924776
+   },
+   "venue": {
+    "entry": 9.76,
+    "exit": 9.67,
+    "pnlPct": -0.5303715578774848
+   },
+   "premiumPct": {
+    "entry": 0.10245901639343025,
+    "exit": 0.3516028955532713
+   }
+  },
+  {
+   "window": 59,
+   "asset": "BTC",
+   "entry": "2024-08-05T01:15:00.000Z",
+   "exit": "2024-08-05T01:20:00.000Z",
+   "coinbase": {
+    "entry": 53893.07,
+    "exit": 54362.95,
+    "pnlPct": 0.36388841614819967
+   },
+   "venue": {
+    "entry": 53928,
+    "exit": 54398,
+    "pnlPct": 0.36371824748277976
+   },
+   "premiumPct": {
+    "entry": -0.06477154724818801,
+    "exit": -0.06443251590132482
+   }
+  },
+  {
+   "window": 59,
+   "asset": "LINK",
+   "entry": "2024-08-05T01:15:00.000Z",
+   "exit": "2024-08-05T01:20:00.000Z",
+   "coinbase": {
+    "entry": 9.704,
+    "exit": 9.939,
+    "pnlPct": 1.1345565320223954
+   },
+   "venue": {
+    "entry": 9.67,
+    "exit": 9.81,
+    "pnlPct": 0.6502655388029066
+   },
+   "premiumPct": {
+    "entry": 0.3516028955532713,
+    "exit": 1.314984709480127
+   }
+  },
+  {
+   "window": 59,
+   "asset": "LINK",
+   "entry": "2024-08-05T02:05:00.000Z",
+   "exit": "2024-08-05T02:10:00.000Z",
+   "coinbase": {
+    "entry": 9.65,
+    "exit": 9.787,
+    "pnlPct": 0.6458721157832713
+   },
+   "venue": {
+    "entry": 9.5,
+    "exit": 9.62,
+    "pnlPct": 0.5668631609396728
+   },
+   "premiumPct": {
+    "entry": 1.5789473684210575,
+    "exit": 1.735966735966743
+   }
+  },
+  {
+   "window": 59,
+   "asset": "BTC",
+   "entry": "2024-08-05T06:25:00.000Z",
+   "exit": "2024-08-05T06:30:00.000Z",
+   "coinbase": {
+    "entry": 49364.82,
+    "exit": 50030.06,
+    "pnlPct": 0.6133788964327209
+   },
+   "venue": {
+    "entry": 49338.49,
+    "exit": 50012.02,
+    "pnlPct": 0.6222793361898076
+   },
+   "premiumPct": {
+    "entry": 0.05336604342776052,
+    "exit": 0.036071328452647045
+   }
+  },
+  {
+   "window": 59,
+   "asset": "LINK",
+   "entry": "2024-08-05T06:25:00.000Z",
+   "exit": "2024-08-05T06:30:00.000Z",
+   "coinbase": {
+    "entry": 8.237,
+    "exit": 8.304,
+    "pnlPct": 0.3420211679911631
+   },
+   "venue": {
+    "entry": 8.21,
+    "exit": 8.29,
+    "pnlPct": 0.42381432896985166
+   },
+   "premiumPct": {
+    "entry": 0.3288672350791666,
+    "exit": 0.1688781664656247
+   }
+  },
+  {
+   "window": 59,
+   "asset": "LINK",
+   "entry": "2024-08-05T06:30:00.000Z",
+   "exit": "2024-08-05T06:35:00.000Z",
+   "coinbase": {
+    "entry": 8.304,
+    "exit": 8.452,
+    "pnlPct": 0.8420156715338294
+   },
+   "venue": {
+    "entry": 8.29,
+    "exit": 8.44,
+    "pnlPct": 0.8559291459109805
+   },
+   "premiumPct": {
+    "entry": 0.1688781664656247,
+    "exit": 0.14218009478672577
+   }
+  },
+  {
+   "window": 61,
+   "asset": "LINK",
+   "entry": "2024-09-04T01:05:00.000Z",
+   "exit": "2024-09-04T01:10:00.000Z",
+   "coinbase": {
+    "entry": 9.842,
+    "exit": 9.946,
+    "pnlPct": 0.45765770294775054
+   },
+   "venue": {
+    "entry": 9.84,
+    "exit": 9.94,
+    "pnlPct": 0.4374681726176499
+   },
+   "premiumPct": {
+    "entry": 0.02032520325203624,
+    "exit": 0.060362173038241984
+   }
+  },
+  {
+   "window": 63,
+   "asset": "LINK",
+   "entry": "2024-11-23T16:25:00.000Z",
+   "exit": "2024-11-23T16:30:00.000Z",
+   "coinbase": {
+    "entry": 17.606,
+    "exit": 17.397,
+    "pnlPct": -0.6626682931712538
+   },
+   "venue": {
+    "entry": 17.56,
+    "exit": 17.36,
+    "pnlPct": -0.6386303975896457
+   },
+   "premiumPct": {
+    "entry": 0.2619589977221226,
+    "exit": 0.21313364055299822
+   }
+  },
+  {
+   "window": 64,
+   "asset": "LINK",
+   "entry": "2024-12-02T17:20:00.000Z",
+   "exit": "2024-12-02T17:25:00.000Z",
+   "coinbase": {
+    "entry": 21.601,
+    "exit": 21.83,
+    "pnlPct": 0.45937545205080144
+   },
+   "venue": {
+    "entry": 21.59,
+    "exit": 21.83,
+    "pnlPct": 0.4850842584413817
+   },
+   "premiumPct": {
+    "entry": 0.0509495136637339,
+    "exit": 0
+   }
+  },
+  {
+   "window": 64,
+   "asset": "LINK",
+   "entry": "2024-12-02T21:20:00.000Z",
+   "exit": "2024-12-02T21:25:00.000Z",
+   "coinbase": {
+    "entry": 25.387,
+    "exit": 25.243,
+    "pnlPct": -0.35478631857426424
+   },
+   "venue": {
+    "entry": 25.37,
+    "exit": 25.25,
+    "pnlPct": -0.30752619908376366
+   },
+   "premiumPct": {
+    "entry": 0.067008277493108,
+    "exit": -0.02772277227723885
+   }
+  },
+  {
+   "window": 64,
+   "asset": "LINK",
+   "entry": "2024-12-02T21:25:00.000Z",
+   "exit": "2024-12-02T21:30:00.000Z",
+   "coinbase": {
+    "entry": 25.243,
+    "exit": 25.16,
+    "pnlPct": -0.2343679021992898
+   },
+   "venue": {
+    "entry": 25.25,
+    "exit": 25.15,
+    "pnlPct": -0.26797377112858334
+   },
+   "premiumPct": {
+    "entry": -0.02772277227723885,
+    "exit": 0.03976143141153354
+   }
+  },
+  {
+   "window": 64,
+   "asset": "BTC",
+   "entry": "2024-12-05T22:30:00.000Z",
+   "exit": "2024-12-05T22:35:00.000Z",
+   "coinbase": {
+    "entry": 94543.18,
+    "exit": 95808.49,
+    "pnlPct": 0.5975067736013159
+   },
+   "venue": {
+    "entry": 94115.9,
+    "exit": 95480,
+    "pnlPct": 0.6528782959803361
+   },
+   "premiumPct": {
+    "entry": 0.4539934272529855,
+    "exit": 0.34404063678257213
+   }
+  },
+  {
+   "window": 64,
+   "asset": "LINK",
+   "entry": "2024-12-09T21:05:00.000Z",
+   "exit": "2024-12-09T21:10:00.000Z",
+   "coinbase": {
+    "entry": 20.011,
+    "exit": 21.507,
+    "pnlPct": 3.6798954173494054
+   },
+   "venue": {
+    "entry": 20.13,
+    "exit": 21.38,
+    "pnlPct": 3.044698558568841
+   },
+   "premiumPct": {
+    "entry": -0.5911574764033811,
+    "exit": 0.594013096351742
+   }
+  },
+  {
+   "window": 64,
+   "asset": "LINK",
+   "entry": "2024-12-09T21:10:00.000Z",
+   "exit": "2024-12-09T21:15:00.000Z",
+   "coinbase": {
+    "entry": 21.507,
+    "exit": 22.107,
+    "pnlPct": 1.3778649082420316
+   },
+   "venue": {
+    "entry": 21.38,
+    "exit": 22.02,
+    "pnlPct": 1.4837713378232127
+   },
+   "premiumPct": {
+    "entry": 0.594013096351742,
+    "exit": 0.39509536784740895
+   }
+  },
+  {
+   "window": 65,
+   "asset": "LINK",
+   "entry": "2025-01-20T17:40:00.000Z",
+   "exit": "2025-01-20T17:45:00.000Z",
+   "coinbase": {
+    "entry": 24.35,
+    "exit": 24.247,
+    "pnlPct": -0.28115410619957404
+   },
+   "venue": {
+    "entry": 24.4,
+    "exit": 24.29,
+    "pnlPct": -0.2950455073772118
+   },
+   "premiumPct": {
+    "entry": -0.2049180327868716,
+    "exit": -0.17702758336763935
+   }
+  },
+  {
+   "window": 65,
+   "asset": "LINK",
+   "entry": "2025-01-20T17:45:00.000Z",
+   "exit": "2025-01-20T17:50:00.000Z",
+   "coinbase": {
+    "entry": 24.247,
+    "exit": 24.574,
+    "pnlPct": 0.6017192974663544
+   },
+   "venue": {
+    "entry": 24.29,
+    "exit": 24.61,
+    "pnlPct": 0.5861819962243896
+   },
+   "premiumPct": {
+    "entry": -0.17702758336763935,
+    "exit": -0.14628199918731433
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-03T01:50:00.000Z",
+   "exit": "2025-02-03T01:55:00.000Z",
+   "coinbase": {
+    "entry": 18.445,
+    "exit": 17.693,
+    "pnlPct": -2.1055919475609928
+   },
+   "venue": {
+    "entry": 18.45,
+    "exit": 17.63,
+    "pnlPct": -2.2890643120993093
+   },
+   "premiumPct": {
+    "entry": -0.027100271002700183,
+    "exit": 0.35734543391947593
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-03T01:55:00.000Z",
+   "exit": "2025-02-03T02:00:00.000Z",
+   "coinbase": {
+    "entry": 17.693,
+    "exit": 17.538,
+    "pnlPct": -0.49668152736368826
+   },
+   "venue": {
+    "entry": 17.63,
+    "exit": 17.48,
+    "pnlPct": -0.48434931998454867
+   },
+   "premiumPct": {
+    "entry": 0.35734543391947593,
+    "exit": 0.33180778032035896
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-03T02:00:00.000Z",
+   "exit": "2025-02-03T02:05:00.000Z",
+   "coinbase": {
+    "entry": 17.538,
+    "exit": 17.093,
+    "pnlPct": -1.3020613714438583
+   },
+   "venue": {
+    "entry": 17.48,
+    "exit": 17.04,
+    "pnlPct": -1.2922452567837943
+   },
+   "premiumPct": {
+    "entry": 0.33180778032035896,
+    "exit": 0.31103286384976947
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-03T02:10:00.000Z",
+   "exit": "2025-02-03T02:15:00.000Z",
+   "coinbase": {
+    "entry": 16.403,
+    "exit": 17.67,
+    "pnlPct": 3.6388970435403105
+   },
+   "venue": {
+    "entry": 16.39,
+    "exit": 17.33,
+    "pnlPct": 2.6845663037997425
+   },
+   "premiumPct": {
+    "entry": 0.07931665649785202,
+    "exit": 1.9619157530294418
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-03T02:55:00.000Z",
+   "exit": "2025-02-03T03:00:00.000Z",
+   "coinbase": {
+    "entry": 16.852,
+    "exit": 17.157,
+    "pnlPct": 0.831507041442137
+   },
+   "venue": {
+    "entry": 16.82,
+    "exit": 17.11,
+    "pnlPct": 0.7888125099436409
+   },
+   "premiumPct": {
+    "entry": 0.19024970273484598,
+    "exit": 0.27469316189363546
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-03T03:00:00.000Z",
+   "exit": "2025-02-03T03:05:00.000Z",
+   "coinbase": {
+    "entry": 17.157,
+    "exit": 17.641,
+    "pnlPct": 1.3461559368051326
+   },
+   "venue": {
+    "entry": 17.11,
+    "exit": 17.6,
+    "pnlPct": 1.3676551631968354
+   },
+   "premiumPct": {
+    "entry": 0.27469316189363546,
+    "exit": 0.23295454545453342
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-12T13:35:00.000Z",
+   "exit": "2025-02-12T13:40:00.000Z",
+   "coinbase": {
+    "entry": 18.046,
+    "exit": 17.864,
+    "pnlPct": -0.5844792669929746
+   },
+   "venue": {
+    "entry": 18.05,
+    "exit": 17.87,
+    "pnlPct": -0.5787273329003987
+   },
+   "premiumPct": {
+    "entry": -0.02216066481994794,
+    "exit": -0.03357582540570725
+   }
+  },
+  {
+   "window": 66,
+   "asset": "LINK",
+   "entry": "2025-02-12T13:40:00.000Z",
+   "exit": "2025-02-12T13:45:00.000Z",
+   "coinbase": {
+    "entry": 17.864,
+    "exit": 18.074,
+    "pnlPct": 0.5238654212224162
+   },
+   "venue": {
+    "entry": 17.87,
+    "exit": 18.08,
+    "pnlPct": 0.5236657306066025
+   },
+   "premiumPct": {
+    "entry": -0.03357582540570725,
+    "exit": -0.03318584070794994
+   }
+  },
+  {
+   "window": 67,
+   "asset": "LINK",
+   "entry": "2025-02-24T22:05:00.000Z",
+   "exit": "2025-02-24T22:10:00.000Z",
+   "coinbase": {
+    "entry": 15.5,
+    "exit": 15.356,
+    "pnlPct": -0.5338172857417419
+   },
+   "venue": {
+    "entry": 15.5,
+    "exit": 15.35,
+    "pnlPct": -0.5531450466355614
+   },
+   "premiumPct": {
+    "entry": 0,
+    "exit": 0.03908794788274328
+   }
+  },
+  {
+   "window": 67,
+   "asset": "LINK",
+   "entry": "2025-02-24T22:10:00.000Z",
+   "exit": "2025-02-24T22:15:00.000Z",
+   "coinbase": {
+    "entry": 15.356,
+    "exit": 15.419,
+    "pnlPct": 0.13417345213116505
+   },
+   "venue": {
+    "entry": 15.35,
+    "exit": 15.42,
+    "pnlPct": 0.15690095067181375
+   },
+   "premiumPct": {
+    "entry": 0.03908794788274328,
+    "exit": -0.006485084306095956
+   }
+  },
+  {
+   "window": 67,
+   "asset": "LINK",
+   "entry": "2025-03-14T08:40:00.000Z",
+   "exit": "2025-03-14T08:45:00.000Z",
+   "coinbase": {
+    "entry": 13.52,
+    "exit": 13.617,
+    "pnlPct": 0.2871228458681287
+   },
+   "venue": {
+    "entry": 13.53,
+    "exit": 13.59,
+    "pnlPct": 0.15086292806584148
+   },
+   "premiumPct": {
+    "entry": -0.07390983000739038,
+    "exit": 0.1986754966887494
+   }
+  },
+  {
+   "window": 67,
+   "asset": "LINK",
+   "entry": "2025-03-14T19:45:00.000Z",
+   "exit": "2025-03-14T19:50:00.000Z",
+   "coinbase": {
+    "entry": 14.084,
+    "exit": 14.129,
+    "pnlPct": 0.08948042766880349
+   },
+   "venue": {
+    "entry": 14.07,
+    "exit": 14.11,
+    "pnlPct": 0.07191550957613042
+   },
+   "premiumPct": {
+    "entry": 0.09950248756218638,
+    "exit": 0.13465627214741538
+   }
+  },
+  {
+   "window": 68,
+   "asset": "LINK",
+   "entry": "2025-04-07T14:30:00.000Z",
+   "exit": "2025-04-07T14:35:00.000Z",
+   "coinbase": {
+    "entry": 11.276,
+    "exit": 11.306,
+    "pnlPct": 0.06288876546448137
+   },
+   "venue": {
+    "entry": 11.27,
+    "exit": 11.31,
+    "pnlPct": 0.10726299159542485
+   },
+   "premiumPct": {
+    "entry": 0.053238686779066846,
+    "exit": -0.0353669319186678
+   }
+  },
+  {
+   "window": 69,
+   "asset": "LINK",
+   "entry": "2025-05-09T08:45:00.000Z",
+   "exit": "2025-05-09T08:50:00.000Z",
+   "coinbase": {
+    "entry": 16.097,
+    "exit": 16.293,
+    "pnlPct": 0.5380063341767481
+   },
+   "venue": {
+    "entry": 16.09,
+    "exit": 16.3,
+    "pnlPct": 0.5817152457472385
+   },
+   "premiumPct": {
+    "entry": 0.04350528278433963,
+    "exit": -0.04294478527607781
+   }
+  },
+  {
+   "window": 73,
+   "asset": "LINK",
+   "entry": "2025-08-14T12:35:00.000Z",
+   "exit": "2025-08-14T12:40:00.000Z",
+   "coinbase": {
+    "entry": 21.813,
+    "exit": 22.333,
+    "pnlPct": 1.120331168318512
+   },
+   "venue": {
+    "entry": 21.84,
+    "exit": 22.31,
+    "pnlPct": 1.0045509454253865
+   },
+   "premiumPct": {
+    "entry": -0.12362637362637319,
+    "exit": 0.10309278350515427
+   }
+  },
+  {
+   "window": 73,
+   "asset": "LINK",
+   "entry": "2025-08-14T12:40:00.000Z",
+   "exit": "2025-08-14T12:45:00.000Z",
+   "coinbase": {
+    "entry": 22.333,
+    "exit": 22.722,
+    "pnlPct": 0.8086988040251526
+   },
+   "venue": {
+    "entry": 22.31,
+    "exit": 22.72,
+    "pnlPct": 0.8571302257721126
+   },
+   "premiumPct": {
+    "entry": 0.10309278350515427,
+    "exit": 0.008802816901409827
+   }
+  }
+ ],
+ "perWindow": [
+  {
+   "index": 50,
+   "coinbase": 0.8174313627190788,
+   "coinbaseReplay": 0.8174313627190788,
+   "replay": -0.06300520124266074,
+   "sameSpend": -0.06300520124267184
+  },
+  {
+   "index": 51,
+   "coinbase": 1.4668882422556262,
+   "coinbaseReplay": 1.4668882422556262,
+   "replay": 1.211003225515217,
+   "sameSpend": 1.210864220122948
+  },
+  {
+   "index": 52,
+   "coinbase": 2.123258298616282,
+   "coinbaseReplay": 2.123258298616282,
+   "replay": 3.2137652156243313,
+   "sameSpend": 3.1969775374890768
+  },
+  {
+   "index": 53,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 54,
+   "coinbase": 1.4760164108162277,
+   "coinbaseReplay": 1.4760164108162277,
+   "replay": 1.7113828585225255,
+   "sameSpend": 1.7085932419453633
+  },
+  {
+   "index": 55,
+   "coinbase": 1.609007189326972,
+   "coinbaseReplay": 1.609007189326972,
+   "replay": -1.2067124229544812,
+   "sameSpend": -1.158505472185334
+  },
+  {
+   "index": 56,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 57,
+   "coinbase": -1.4162382212270952,
+   "coinbaseReplay": -1.4162382212270952,
+   "replay": -1.1629063814472707,
+   "sameSpend": -1.1419501222067696
+  },
+  {
+   "index": 58,
+   "coinbase": 0.42848678924740646,
+   "coinbaseReplay": 0.42848678924740646,
+   "replay": 0.8748311499000794,
+   "sameSpend": 0.8781898065086338
+  },
+  {
+   "index": 59,
+   "coinbase": 3.534485641292351,
+   "coinbaseReplay": 3.534485641292351,
+   "replay": 2.93565791352004,
+   "sameSpend": 2.952498200418514
+  },
+  {
+   "index": 60,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 61,
+   "coinbase": 0.45765770294774466,
+   "coinbaseReplay": 0.45765770294774466,
+   "replay": 0.4374681726176277,
+   "sameSpend": 0.4374681726176499
+  },
+  {
+   "index": 62,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 63,
+   "coinbase": -0.6626682931712646,
+   "coinbaseReplay": -0.6626682931712646,
+   "replay": -0.6386303975896457,
+   "sameSpend": -0.6386303975896457
+  },
+  {
+   "index": 64,
+   "coinbase": 5.525488330470019,
+   "coinbaseReplay": 5.525488330470019,
+   "replay": 5.086125365387573,
+   "sameSpend": 5.090932480601424
+  },
+  {
+   "index": 65,
+   "coinbase": 0.3205651912667751,
+   "coinbaseReplay": 0.3205651912667751,
+   "replay": 0.29105483036830915,
+   "sameSpend": 0.2911364888471778
+  },
+  {
+   "index": 66,
+   "coinbase": 1.8516113296484837,
+   "coinbaseReplay": 1.8516113296484837,
+   "replay": 0.6949951688327571,
+   "sameSpend": 0.7203134857787703
+  },
+  {
+   "index": 67,
+   "coinbase": -0.023040560073650518,
+   "coinbaseReplay": -0.023040560073650518,
+   "replay": -0.1735867161534066,
+   "sameSpend": -0.17346565832177574
+  },
+  {
+   "index": 68,
+   "coinbase": 0.06288876546447497,
+   "coinbaseReplay": 0.06288876546447497,
+   "replay": 0.10726299159542485,
+   "sameSpend": 0.10726299159542485
+  },
+  {
+   "index": 69,
+   "coinbase": 0.5380063341767549,
+   "coinbaseReplay": 0.5380063341767549,
+   "replay": 0.5817152457472607,
+   "sameSpend": 0.5817152457472385
+  },
+  {
+   "index": 70,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 71,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 72,
+   "coinbase": 0,
+   "coinbaseReplay": 0,
+   "replay": 0,
+   "sameSpend": 0
+  },
+  {
+   "index": 73,
+   "coinbase": 1.9290299723436544,
+   "coinbaseReplay": 1.9290299723436544,
+   "replay": 1.8606997787570023,
+   "sameSpend": 1.8616811711974992
+  }
+ ],
+ "replayCheckMaxDiff": 0,
+ "summary": {
+  "coinbase": {
+   "n": 24,
+   "mean": 0.8349531035883269,
+   "p": 0.004981309256298325,
+   "pT": 0.004981309256298325,
+   "pResample": 0.0003
+  },
+  "replay": {
+   "n": 24,
+   "mean": 0.6567133665416952,
+   "p": 0.01752521784714514,
+   "pT": 0.01752521784714514,
+   "pResample": 0.0041
+  },
+  "sameSpend": {
+   "n": 24,
+   "mean": 0.6609198413051469,
+   "p": 0.016814996805021954,
+   "pT": 0.016814996805021954,
+   "pResample": 0.0037
+  }
+ },
+ "byAsset": {
+  "BTC": {
+   "trades": 6,
+   "coinbasePct": 3.02242875939632,
+   "venuePct": 3.0305916629682805
+  },
+  "LINK": {
+   "trades": 52,
+   "coinbasePct": 17.016445726723518,
+   "venuePct": 12.831484528355238
+  }
+ },
+ "byDay": [
+  {
+   "date": "2023-11-09",
+   "asset": "LINK",
+   "trades": 1,
+   "coinbasePct": 0.8174313627190714,
+   "venuePct": -0.06300520124267184,
+   "largestTradeGapPct": 1.5578273871618364
+  },
+  {
+   "date": "2023-12-11",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 1.466888242255618,
+   "venuePct": 1.210864220122948,
+   "largestTradeGapPct": 1.1652826145191586
+  },
+  {
+   "date": "2024-01-03",
+   "asset": "BTC",
+   "trades": 1,
+   "coinbasePct": 1.162368963894386,
+   "venuePct": 1.1318604685328304,
+   "largestTradeGapPct": 0.0870745621911917
+  },
+  {
+   "date": "2024-01-03",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 1.219062206405897,
+   "venuePct": 2.3854229341438478,
+   "largestTradeGapPct": 7.4761233756067025
+  },
+  {
+   "date": "2024-01-09",
+   "asset": "BTC",
+   "trades": 1,
+   "coinbasePct": -0.2581728716840018,
+   "venuePct": -0.3203058651876012,
+   "largestTradeGapPct": -0.07898160999305626
+  },
+  {
+   "date": "2024-02-28",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 0.647725226775492,
+   "venuePct": 0.866740414701316,
+   "largestTradeGapPct": 0.7808350154042243
+  },
+  {
+   "date": "2024-03-05",
+   "asset": "LINK",
+   "trades": 1,
+   "coinbasePct": 0.8282911840407451,
+   "venuePct": 0.8418528272440473,
+   "largestTradeGapPct": 0.24805502311422423
+  },
+  {
+   "date": "2024-04-12",
+   "asset": "LINK",
+   "trades": 5,
+   "coinbasePct": 0.641607684800124,
+   "venuePct": -1.7908701780795337,
+   "largestTradeGapPct": 8.977416187403575
+  },
+  {
+   "date": "2024-04-13",
+   "asset": "LINK",
+   "trades": 3,
+   "coinbasePct": 0.42394092352313345,
+   "venuePct": 0.05220352592407185,
+   "largestTradeGapPct": 1.813912057656486
+  },
+  {
+   "date": "2024-04-13",
+   "asset": "BTC",
+   "trades": 1,
+   "coinbasePct": 0.5434585810036993,
+   "venuePct": 0.5801611799701278,
+   "largestTradeGapPct": 0.35235065911680685
+  },
+  {
+   "date": "2024-06-07",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": -1.4162382212270928,
+   "venuePct": -1.1419501222067696,
+   "largestTradeGapPct": 1.8851158362424458
+  },
+  {
+   "date": "2024-06-18",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 1.1595142652893515,
+   "venuePct": 1.3408586973781358,
+   "largestTradeGapPct": 0.260257195345992
+  },
+  {
+   "date": "2024-07-05",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": -0.7310274760419304,
+   "venuePct": -0.46266889086950214,
+   "largestTradeGapPct": 0.6243404854027412
+  },
+  {
+   "date": "2024-08-05",
+   "asset": "LINK",
+   "trades": 5,
+   "coinbasePct": 2.5572183287114116,
+   "venuePct": 1.9665006167459267,
+   "largestTradeGapPct": 1.735966735966743
+  },
+  {
+   "date": "2024-08-05",
+   "asset": "BTC",
+   "trades": 2,
+   "coinbasePct": 0.9772673125809206,
+   "venuePct": 0.9859975836725874,
+   "largestTradeGapPct": -0.06477154724818801
+  },
+  {
+   "date": "2024-09-04",
+   "asset": "LINK",
+   "trades": 1,
+   "coinbasePct": 0.45765770294775054,
+   "venuePct": 0.4374681726176499,
+   "largestTradeGapPct": 0.060362173038241984
+  },
+  {
+   "date": "2024-11-23",
+   "asset": "LINK",
+   "trades": 1,
+   "coinbasePct": -0.6626682931712538,
+   "venuePct": -0.6386303975896457,
+   "largestTradeGapPct": 0.2619589977221226
+  },
+  {
+   "date": "2024-12-02",
+   "asset": "LINK",
+   "trades": 3,
+   "coinbasePct": -0.1297787687227526,
+   "venuePct": -0.0904157117709653,
+   "largestTradeGapPct": 0.067008277493108
+  },
+  {
+   "date": "2024-12-05",
+   "asset": "BTC",
+   "trades": 1,
+   "coinbasePct": 0.5975067736013159,
+   "venuePct": 0.6528782959803361,
+   "largestTradeGapPct": 0.4539934272529855
+  },
+  {
+   "date": "2024-12-09",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 5.0577603255914365,
+   "venuePct": 4.528469896392053,
+   "largestTradeGapPct": 0.594013096351742
+  },
+  {
+   "date": "2025-01-20",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 0.3205651912667804,
+   "venuePct": 0.2911364888471778,
+   "largestTradeGapPct": -0.2049180327868716
+  },
+  {
+   "date": "2025-02-03",
+   "asset": "LINK",
+   "trades": 6,
+   "coinbasePct": 1.912225175419041,
+   "venuePct": 0.7753750880725665,
+   "largestTradeGapPct": 1.9619157530294418
+  },
+  {
+   "date": "2025-02-12",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": -0.060613845770558394,
+   "venuePct": -0.0550616022937962,
+   "largestTradeGapPct": -0.03357582540570725
+  },
+  {
+   "date": "2025-02-24",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": -0.39964383361057687,
+   "venuePct": -0.39624409596374766,
+   "largestTradeGapPct": 0.03908794788274328
+  },
+  {
+   "date": "2025-03-14",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 0.3766032735369322,
+   "venuePct": 0.22277843764197192,
+   "largestTradeGapPct": 0.1986754966887494
+  },
+  {
+   "date": "2025-04-07",
+   "asset": "LINK",
+   "trades": 1,
+   "coinbasePct": 0.06288876546448137,
+   "venuePct": 0.10726299159542485,
+   "largestTradeGapPct": 0.053238686779066846
+  },
+  {
+   "date": "2025-05-09",
+   "asset": "LINK",
+   "trades": 1,
+   "coinbasePct": 0.5380063341767481,
+   "venuePct": 0.5817152457472385,
+   "largestTradeGapPct": 0.04350528278433963
+  },
+  {
+   "date": "2025-08-14",
+   "asset": "LINK",
+   "trades": 2,
+   "coinbasePct": 1.9290299723436646,
+   "venuePct": 1.8616811711974992,
+   "largestTradeGapPct": -0.12362637362637319
+  }
+ ],
+ "totals": {
+  "coinbasePct": 20.038874486119838,
+  "venuePct": 15.862076191323519
+ },
+ "days": [
+  {
+   "asset": "BTC",
+   "date": "2024-01-03",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.9969721192742753,
+   "at": "2024-01-03T12:11:00.000Z"
+  },
+  {
+   "asset": "BTC",
+   "date": "2024-01-09",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.22968944887216125,
+   "at": "2024-01-09T21:12:00.000Z"
+  },
+  {
+   "asset": "BTC",
+   "date": "2024-04-13",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.4649265905383393,
+   "at": "2024-04-13T20:09:00.000Z"
+  },
+  {
+   "asset": "BTC",
+   "date": "2024-08-05",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.137304494238788,
+   "at": "2024-08-05T01:16:00.000Z"
+  },
+  {
+   "asset": "BTC",
+   "date": "2024-12-05",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.8496681483994628,
+   "at": "2024-12-05T22:45:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2023-11-09",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 1.5578273871618364,
+   "at": "2023-11-09T16:20:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2023-12-11",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 5.627822336051769,
+   "at": "2023-12-11T02:32:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-01-03",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 9.66028014812428,
+   "at": "2024-01-03T12:11:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-02-28",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 3.948737608850439,
+   "at": "2024-02-28T17:32:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-03-05",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 3.813682678311481,
+   "at": "2024-03-05T19:57:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-04-12",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 10.217451909673825,
+   "at": "2024-04-12T18:51:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-04-13",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 3.706143963103292,
+   "at": "2024-04-13T21:00:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-06-07",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 1.8851158362424458,
+   "at": "2024-06-07T18:05:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-06-18",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.260257195345992,
+   "at": "2024-06-18T01:45:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-07-05",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.6243404854027412,
+   "at": "2024-07-05T03:00:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-08-05",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 3.68961973278521,
+   "at": "2024-08-05T01:53:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-09-04",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.8880308880308774,
+   "at": "2024-09-04T07:48:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-11-23",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.34188034188034067,
+   "at": "2024-11-23T18:04:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-12-02",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.26762156049753294,
+   "at": "2024-12-02T21:10:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2024-12-09",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 1.0880361173814856,
+   "at": "2024-12-09T21:21:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-01-20",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.30337504740235444,
+   "at": "2025-01-20T08:01:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-02-03",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 15.580720092915223,
+   "at": "2025-02-03T02:46:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-02-12",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.17694369973189072,
+   "at": "2025-02-12T00:21:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-02-24",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.17923362175524815,
+   "at": "2025-02-24T15:37:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-03-14",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.2358827734095792,
+   "at": "2025-03-14T10:13:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-04-07",
+   "minutesCompared": 1440,
+   "largestPremiumPct": -0.24907749077489605,
+   "at": "2025-04-07T10:45:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-05-09",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.26378896882495173,
+   "at": "2025-05-09T08:38:00.000Z"
+  },
+  {
+   "asset": "LINK",
+   "date": "2025-08-14",
+   "minutesCompared": 1440,
+   "largestPremiumPct": 0.23904382470119057,
+   "at": "2025-08-14T12:33:00.000Z"
+  }
+ ],
+ "premiumDays": {
+  "thresholdPct": 7,
+  "days": [
+   {
+    "date": "2024-01-03",
+    "asset": "LINK",
+    "largestPremiumPct": 9.66028014812428
+   },
+   {
+    "date": "2024-04-12",
+    "asset": "LINK",
+    "largestPremiumPct": 10.217451909673825
+   },
+   {
+    "date": "2025-02-03",
+    "asset": "LINK",
+    "largestPremiumPct": 15.580720092915223
+   }
+  ],
+  "trades": 13,
+  "coinbasePct": 3.772895066625062,
+  "venuePct": 1.3699278441368805
+ }
+}
