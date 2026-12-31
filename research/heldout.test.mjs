@@ -9,9 +9,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFile, execFileSync, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {syncBuiltinESMExports} from 'node:module';
+import {text} from 'node:stream/consumers';
 import {fileURLToPath} from 'node:url';
-import {EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RESERVED_FROM, SOURCE, attemptLogs, bucketAllowed, loadSeries, rangeMonths,
+import workerThreads from 'node:worker_threads';
+import {EXCHANGE_ORIGIN, EXPLORATION, HELDOUT, LOOPBACK_SOURCE, MINUTE, RESERVED_FROM, SOURCE, attemptLogs, bucketAllowed, loadSeries, rangeMonths,
   readManifest, storeCompleteness} from './heldout-dataset.mjs';
 import {fetchCandles, fetchRange} from './heldout-fetcher.mjs';
 import {fetchHeldout} from './fetch-heldout.mjs';
@@ -33,9 +37,20 @@ globalThis.fetch = async (url, ...rest) => {
   if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`offline test: a request to ${origin} was attempted`);
   return realFetch(url, ...rest);
 };
-// Spawned commands get a dead proxy, so they cannot reach the network either.
-const OFFLINE_ENV = {...process.env, HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9',
-  http_proxy: 'http://127.0.0.1:9', NODE_USE_ENV_PROXY: '1'};
+// Spawned commands and worker threads (research/test-store.mjs starts one per store, on the exchange's base URL)
+// have a fetch of their own, which the guard above does not cover: they get a dead proxy, so that fetch cannot reach
+// the network either. NO_PROXY and NODE_OPTIONS are set, not inherited: a NO_PROXY that named the exchange, or a
+// --no-use-env-proxy, would let a request past the dead proxy. NODE_OPTIONS also silences one warning, that Node's
+// proxy support is experimental. The same goes into this process's environment, which is where a worker reads it
+// when it starts, provided it is started with an execArgv list and no env of its own, as test-store.mjs starts its
+// own. Started with no options, a worker uses the proxy only if this process itself was started with
+// NODE_USE_ENV_PROXY.
+const DEAD_PROXY = {HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9',
+  http_proxy: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', NODE_USE_ENV_PROXY: '1',
+  NODE_OPTIONS: '--disable-warning=UNDICI-EHPA'};
+const offlineEnv = (from = process.env) => ({...from, ...DEAD_PROXY});
+const OFFLINE_ENV = offlineEnv();
+Object.assign(process.env, DEAD_PROXY);
 const never = async () => { throw new Error('a refused fetch made a request'); };
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -52,6 +67,62 @@ function tmp(t, prefix = 'heldout-test-') {
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   return dir;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The offline guard itself.
+
+// Each request is made with a signal that is already aborted: without the guard, Node's fetch rejects it with an
+// AbortError before any I/O, so this test fails without the guard but can never send a request.
+test('offline guard: a request to the exchange, or to another outside host, is refused in this process before any I/O', async () => {
+  for (const origin of [EXCHANGE_ORIGIN, 'https://example.invalid'])
+    for (const url of [origin, new URL(origin)])
+      await assert.rejects(fetch(url, {signal: AbortSignal.abort()}),
+        {name: 'Error', message: `offline test: a request to ${origin} was attempted`});
+});
+
+// 127.0.0.2 is loopback too, but not on the dead proxy's NO_PROXY list, so it stands in for an outside host and no
+// probe names a real one. With the dead proxy the refused connection is the proxy's (127.0.0.1:9); without it,
+// 127.0.0.2's own (port 2). Where the environment is this process's own, only the silenced warning is looked for on
+// stderr: a developer's environment may print something else there.
+const REACH = "fetch('https://127.0.0.2:2/').then(() => 'answered', error => `${error.cause?.address}:${error.cause?.port}`).then(TELL)";
+const PROXY_WARNING = /UNDICI-EHPA/;
+const fromChild = env => new Promise(resolve => execFile(process.execPath, ['-e', REACH.replace('TELL', 'console.log')], {env},
+  (error, stdout, stderr) => resolve({stdout, stderr})));
+
+// The options are those of a real call: Worker is replaced while research/test-store.mjs writes one store, with the
+// exchange as its base URL and its stub answering, as the tests below have it write theirs.
+test('offline guard: a worker thread, started with the options research/test-store.mjs gives its own, gets the dead proxy', async t => {
+  const Worker = workerThreads.Worker, given = [];
+  workerThreads.Worker = class extends Worker { constructor(file, options) { given.push(options); super(file, options); } };
+  syncBuiltinESMExports();
+  try {
+    writeTestStore(tmp(t), {source: SOURCE, months: ['2025-09'], rowsFor: () => [[Date.parse('2025-09-29T23:00:00Z'), 10, 10, 10, 10, 1]]});
+  } finally {
+    workerThreads.Worker = Worker;
+    syncBuiltinESMExports();
+  }
+  assert.equal(given.length, 1);
+  const {workerData, transferList, ...options} = given[0];
+  const worker = new Worker(REACH.replace('TELL', "text => require('node:worker_threads').parentPort.postMessage(text)"),
+    {...options, eval: true, stderr: true});
+  const [[connectedTo], stderr] = await Promise.all([once(worker, 'message'), text(worker.stderr)]);
+  assert.equal(connectedTo, '127.0.0.1:9');
+  assert.doesNotMatch(stderr, PROXY_WARNING);
+});
+
+test('offline guard: a spawned command gets the dead proxy, whatever NO_PROXY and NODE_OPTIONS the caller had', async () => {
+  const given = await fromChild(OFFLINE_ENV);
+  assert.equal(given.stdout, '127.0.0.1:9\n');
+  assert.doesNotMatch(given.stderr, PROXY_WARNING);
+  // A caller whose NO_PROXY names the host and whose NODE_OPTIONS turns the proxy off: neither is inherited.
+  const named = `127.0.0.2,${new URL(EXCHANGE_ORIGIN).hostname}`;
+  const caller = {PATH: process.env.PATH, NO_PROXY: named, no_proxy: named, NODE_OPTIONS: '--no-use-env-proxy'};
+  assert.deepEqual(await fromChild(offlineEnv(caller)), {stdout: '127.0.0.1:9\n', stderr: ''});
+  const dead = 'http://127.0.0.1:9', loopback = '127.0.0.1,localhost';
+  for (const env of [OFFLINE_ENV, offlineEnv(caller), process.env])
+    assert.deepEqual([env.HTTPS_PROXY, env.HTTP_PROXY, env.https_proxy, env.http_proxy, env.NO_PROXY, env.no_proxy, env.NODE_USE_ENV_PROXY,
+      env.NODE_OPTIONS], [dead, dead, dead, dead, loopback, loopback, '1', '--disable-warning=UNDICI-EHPA']);
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 // The pinned setting, the contract's text, the windows.
