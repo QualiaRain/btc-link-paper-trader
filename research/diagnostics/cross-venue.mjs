@@ -17,9 +17,10 @@
 // every run, complete or stopped early (status 'not-cached' or 'unreachable'), whatever --published names: no run
 // writes a record that has lost a recorded value of the record it replaces. The values of files the run did not read,
 // from the record at --out and from --published, go into carried[], and a later run is held to them as well. A run
-// stops with an error, and writes neither output, if --out and --published record different values for a file, if a
-// file it reads differs from the value recorded at --out, or if an entry of either record is malformed (readRecorded
-// below). The report is rendered before either output is written.
+// stops with an error, and writes neither output, if --report names the same file as --out or --published, if --out
+// and --published record different values for a file, if a file it reads differs from the value recorded at --out (a
+// fetched one is then not cached), or if an entry of either record is malformed (readRecorded below). The report is
+// rendered before either output is written.
 // Hard limits, with no override: a date is refused unless the whole day lies inside the exploration range
 // [2020-01-01, 2025-09-30), and no other host is contacted. Redirects are refused (fetch with redirect: 'error'), so
 // a reply from the archive host cannot send the request on to another host. With --offline nothing is fetched at all;
@@ -158,8 +159,9 @@ export async function fetchBytes(url, fetcher = globalThis.fetch) {
 }
 
 // One symbol-day: from the cache when it verifies, else fetched (unless offline), verified, cached. recorded is the
-// published SHA-256 the committed record keeps for this file, or undefined; offline, it is required.
-export async function archive(symbol, date, cache, offline, fetcher, recorded) {
+// published SHA-256 the committed record keeps for this file, or undefined; offline, it is required. held is the value
+// the record at out, which the run would replace, keeps for it, or undefined. A file that fails either is not cached.
+export async function archive(symbol, date, cache, offline, fetcher, recorded, held, out) {
   const {zip, checksum, name} = archiveUrl(symbol, date);
   const zipPath = join(cache, name), sumPath = `${zipPath}.CHECKSUM`;
   let bytes = existsSync(zipPath) ? readFileSync(zipPath) : null, sum = existsSync(sumPath) ? readFileSync(sumPath, 'utf8') : null;
@@ -175,6 +177,8 @@ export async function archive(symbol, date, cache, offline, fetcher, recorded) {
     throw new Error(`${name}: no published SHA-256 is recorded for it, so an offline run could check the cache only against itself; refused`);
   if (recorded !== undefined && published !== recorded)
     throw new Error(`${name}: SHA-256 ${published} differs from the recorded published value ${recorded}`);
+  if (held !== undefined && published !== held)
+    throw new Error(`${symbol} ${date}: SHA-256 ${published} differs from ${held}, recorded in ${out}, which this run would replace; refused`);
   if (fetched) { mkdirSync(cache, {recursive: true}); writeFileSync(zipPath, bytes); writeFileSync(sumPath, sum); }
   const closes = parseKlines(unzipSingle(bytes).toString('utf8'));
   return {file: {symbol, date, url: zip, sha256: published, verified: true, matchesRecorded: recorded === undefined ? null : true,
@@ -280,6 +284,8 @@ export async function runCrossVenue(options = {}) {
   const {diagnostics = DEFAULTS.diagnostics, data = DEFAULTS.data, cache = DEFAULTS.cache, out = DEFAULTS.out,
     report = DEFAULTS.report, published = DEFAULTS.published, offline = false, log = () => {}, fetcher,
     store = {check: checkStore, load: loadSeries}} = options;
+  for (const [flag, path] of [['--out', out], ['--published', published]]) if (report && path && resolve(REPOSITORY, report) === resolve(REPOSITORY, path))
+    throw new Error(`--report ${report} names the same file as ${flag}: the report would overwrite the record; refused`);
   const diag = JSON.parse(readFileSync(resolve(REPOSITORY, diagnostics), 'utf8'));
   // Read before anything is fetched or written: the values this run checks against, and those of the record it replaces.
   const recorded = readRecorded(published), replaced = readRecorded(out);
@@ -306,10 +312,8 @@ export async function runCrossVenue(options = {}) {
   let status = 'ran', reason = null;
   for (const n of needed) {
     try {
-      const got = await archive(n.symbol, n.date, resolve(REPOSITORY, cache), offline, fetcher, recorded.get(`${n.symbol} ${n.date}`)?.sha256);
-      const held = replaced.get(`${n.symbol} ${n.date}`)?.sha256;
-      if (held !== undefined && held !== got.file.sha256)
-        throw new Error(`${n.symbol} ${n.date}: SHA-256 ${got.file.sha256} differs from ${held}, recorded in ${out}, which this run would replace; refused`);
+      const key = `${n.symbol} ${n.date}`;
+      const got = await archive(n.symbol, n.date, resolve(REPOSITORY, cache), offline, fetcher, recorded.get(key)?.sha256, replaced.get(key)?.sha256, out);
       files.push(got.file);
       for (const [time, close] of got.closes) closes[n.asset].set(time, close);
       log(`${n.symbol} ${n.date}: verified (${got.fetched ? 'fetched' : 'cache'})`);

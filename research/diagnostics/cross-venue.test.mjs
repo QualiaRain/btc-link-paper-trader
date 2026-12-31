@@ -3,10 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {deflateRawSync, crc32} from 'node:zlib';
 import {assertDateAllowed, archiveUrl, verifyChecksum, unzipSingle, parseKlines, repriceAtVenue, HOST, fetchBytes,
@@ -464,4 +464,37 @@ test('the comparison with PR #18\'s stress output is found from any current dire
   const diag = committedJson('diagnostics.json'), here = process.cwd();
   process.chdir(dir);
   try { assert.match(reportWith(diag, committedRecord), /was compared with this record, figure by figure/); } finally { process.chdir(here); }
+}));
+
+test('a file refused for the value recorded at --out is not left in the cache, so the next run fetches it again', () => inScratch(async (dir, put) => {
+  const key = committedRecord.dates[0], swapped = new Map(SERVED).set(fileOf(key), dayFile(key, 7));
+  const out = put('out.json', RECORD), cache = join(dir, 'cache'), options = {out, report: null, cache, store: NO_STORE};
+  await assert.rejects(runCrossVenue({...options, published: join(dir, 'absent.json'), fetcher: serving(swapped)}), /which this run would replace; refused/);
+  assert.deepEqual([fileOf(key), `${fileOf(key)}.CHECKSUM`].filter(name => existsSync(join(cache, name))), []);
+  // The host serves the right bytes again: nobody has to delete the cache first.
+  const next = await runCrossVenue({...options, published: out, fetcher: serving(SERVED)});
+  assert.deepEqual([next.status, keyOf(next.files[0]), next.files[0].sha256], ['ran', key, VALUES.get(key)]);
+}));
+
+test('a report path that names the record at --out or --published is refused before anything is fetched or written', () => inScratch(async (dir, put) => {
+  const out = put('out.json', RECORD), published = put('published.json', RECORD), before = readFileSync(out, 'utf8');
+  const repository = fileURLToPath(new URL('../..', import.meta.url));
+  let calls = 0;
+  const fetcher = async () => { calls++; return {ok: false, status: 503}; };
+  // Each also spelled relative to the repository: the same file under another name.
+  for (const report of [out, published, relative(repository, out), relative(repository, published)]) {
+    await assert.rejects(runCrossVenue({out, published, report, cache: join(dir, 'cache'), fetcher}), /names the same file as --(out|published).*refused/, report);
+    assert.deepEqual([readFileSync(out, 'utf8') === before, readFileSync(published, 'utf8') === before, calls], [true, true, 0], report);
+  }
+}));
+
+test('a record named by its repository-relative path is found and read from any current directory', () => inScratch(async dir => {
+  const here = process.cwd();
+  process.chdir(dir);
+  try {
+    const stopped = await runCrossVenue({published: 'research/results/cross-venue.json', out: null, report: null, cache: join(dir, 'absent'), offline: true});
+    assert.equal(stopped.status, 'not-cached');
+    assert.equal(stopped.carried?.length, 28);
+    assert.deepEqual(stopped.carried.map(f => [keyOf(f), f.sha256]), sorted(new Map(committedRecord.files.map(f => [keyOf(f), f.sha256]))));
+  } finally { process.chdir(here); }
 }));
