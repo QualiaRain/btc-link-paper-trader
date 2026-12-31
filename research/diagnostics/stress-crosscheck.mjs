@@ -8,9 +8,9 @@
 // the comparison in research/results/stress-crosscheck.json, which research/diagnostics/render.mjs reads. Reads JSON
 // files only: no market data, nothing fetched.
 import {createHash} from 'node:crypto';
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 
 export const FORMAT = 'paper-trail-stress-crosscheck-v1';
 export const OUT = 'research/results/stress-crosscheck.json';
@@ -107,7 +107,13 @@ function parse(argv) {
   return options;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+if (invoked) {
   const options = parse(process.argv.slice(2));
   const bytes = readFileSync(resolve(options.stress));
   const diagnostics = JSON.parse(readFileSync(join(REPOSITORY, 'research/results/diagnostics.json'), 'utf8'));

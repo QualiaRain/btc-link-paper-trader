@@ -10,7 +10,7 @@
 // count, minute closes inside the exploration bounds). The output's `months` maps each month to the candle file's
 // SHA-256, so it can be compared with `data.manifest` in research/results/exploration.json.
 // Row layout (research/dataset.mjs): little-endian Float64 [closeTimeMs, low, high, open, close, volume].
-import {readFileSync} from 'node:fs';
+import {readFileSync, realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {ASSETS, DEFAULT_DIR, ROW_BYTES, ROW_VALUES, readManifest, readMonth, monthPaths} from './dataset.mjs';
 
@@ -61,7 +61,13 @@ export function zeroVolumeReport(dir = DEFAULT_DIR) {
   return {what: 'zero-volume rows in the candle store (descriptive; research/zero-volume-rows.mjs)', assets};
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+if (invoked) {
   const args = process.argv.slice(2), at = args.indexOf('--dir');
   const unknown = args.filter((a, i) => a !== '--dir' && !(at >= 0 && i === at + 1));
   if (unknown.length || (at >= 0 && !args[at + 1])) {
