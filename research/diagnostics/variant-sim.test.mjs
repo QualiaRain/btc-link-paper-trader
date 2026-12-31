@@ -231,6 +231,31 @@ test('skippedTrades counts only decisions with something to trade, and is the sa
   assert.ok(compared >= 100 && skipped >= 1, `compared ${compared}, skipped ${skipped}`);
 });
 
+test('a one-frame delay is the one-minute delay of research/fastsim.mjs (delayed: true), bit for bit', () => {
+  // research/fastsim.mjs carries the one-minute delay of research/HELDOUT_CONTRACT.md as an option of its own
+  // (PR #19). The variant's delay was written from the same draft and generalised to k frames. The two were written
+  // apart, so for k = 1 each checks the other: the same result objects, with detail on and off.
+  const random = mulberry32(19);
+  let compared = 0, traded = 0, skipped = 0;
+  for (const {name, market: m} of MARKETS) {
+    for (const window of windowsOf(m, random, 6)) {
+      const p = prepareWindow(m, window);
+      for (const [s, setting] of settingsOf(random, 60).filter(x => !x.holdThrough && x.stopLossBps === 0).entries()) {
+        const costs = COST_LIST[s % COST_LIST.length];
+        for (const detail of [false, true]) {
+          const theirs = committed.simulate(m, p, setting, costs, {delayed: true, detail});
+          const {variant: extra, ...ours} = variant.simulate(m, p, setting, costs, {delayFrames: 1, detail});
+          assert.deepEqual(ours, theirs, `${name} ${setting.id} detail ${detail}`);
+          if (detail) continue;
+          compared++; if (theirs.valid && theirs.fills) traded++; if (extra?.skippedTrades) skipped++;
+        }
+      }
+    }
+  }
+  // The comparison is only worth something if the runs trade and some delayed decisions are skipped.
+  assert.ok(compared >= 150 && traded >= 40 && skipped >= 1, `compared ${compared}, traded ${traded}, skipped ${skipped}`);
+});
+
 test('hand case: the next open fills a one-frame delay at the open of the fill frame; the close-out stays at the close', () => {
   const market = handMarket(), prepared = prepareWindow(market, WINDOW);
   const rows = market.LINK.time.length, open = new Float64Array(rows).fill(1), flat = new Float64Array(market.BTC.time.length).fill(100);
