@@ -233,8 +233,9 @@ test('skippedTrades counts only decisions with something to trade, and is the sa
 
 test('a one-frame delay is the one-minute delay of research/fastsim.mjs (delayed: true), bit for bit', () => {
   // research/fastsim.mjs carries the one-minute delay of research/HELDOUT_CONTRACT.md as an option of its own
-  // (PR #19). The variant's delay was written from the same draft and generalised to k frames. The two were written
-  // apart, so for k = 1 each checks the other: the same result objects, with detail on and off.
+  // (PR #19). Both delays were written from the same draft of that contract, and their code is almost the same line
+  // for line. So this test shows that the two stay equal for k = 1, with detail on and off. It does not show that
+  // either is right: a mistake they share would pass. The evidence that the delay is right is the hand-computed cases.
   const random = mulberry32(19);
   let compared = 0, traded = 0, skipped = 0;
   for (const {name, market: m} of MARKETS) {
@@ -335,24 +336,25 @@ test('hand case: with a half-spread variant and detail, an open position is mark
   }
 });
 
-test('with a half-spread variant, the drawdown is the one the fill log gives when positions are marked at that half-spread', () => {
-  // An independent reading of the same run: replay the fill log frame by frame and mark what is held at the frame's
-  // close less the variant's half-spread there, slippage and the exit fee.
-  const fee = DEFAULT.feeBps / 10000, slip = DEFAULT.slippageBps / 10000;
-  const fromLog = (p, trades, halfAt) => {
-    const closes = [p.close.BTC, p.close.LINK], held = [0, 0];
-    let cash = 1000, peak = 1000, worst = 0, next = 0;
-    for (let i = 0; i < p.shared; i++) {
-      for (; next < trades.length && trades[next].i === i; next++) {
-        const t = trades[next];
-        if (t.side === 'buy') { cash -= t.total; held[t.a] += t.qty; } else { cash += t.proceeds; held[t.a] = 0; }
-      }
-      const value = cash + [0, 1].reduce((sum, a) => sum + held[a] * closes[a][i] * (1 - halfAt(a, i)) * (1 - slip) * (1 - fee), 0);
-      peak = Math.max(peak, value); worst = Math.max(worst, 100 * (peak - value) / peak);
+// An independent reading of a run: replay its fill log frame by frame and mark what is held at the frame's close less
+// the half-spread halfAt gives there, slippage and the exit fee. Returns the drawdown. `marks` is only for asking
+// what another marking price would have given. p must be the window the run used (the shifted one with a phase).
+function drawdownFromLog(p, trades, halfAt, marks = [p.close.BTC, p.close.LINK]) {
+  const fee = DEFAULT.feeBps / 10000, slip = DEFAULT.slippageBps / 10000, held = [0, 0];
+  let cash = 1000, peak = 1000, worst = 0, next = 0;
+  for (let i = 0; i < p.shared; i++) {
+    for (; next < trades.length && trades[next].i === i; next++) {
+      const t = trades[next];
+      if (t.side === 'buy') { cash -= t.total; held[t.a] += t.qty; } else { cash += t.proceeds; held[t.a] = 0; }
     }
-    assert.equal(next, trades.length, 'every fill was replayed');
-    return worst;
-  };
+    const value = cash + [0, 1].reduce((sum, a) => sum + held[a] * marks[a][i] * (1 - halfAt(a, i)) * (1 - slip) * (1 - fee), 0);
+    peak = Math.max(peak, value); worst = Math.max(worst, 100 * (peak - value) / peak);
+  }
+  assert.equal(next, trades.length, 'every fill was replayed');
+  return worst;
+}
+
+test('with a half-spread variant, the drawdown is the one the fill log gives when positions are marked at that half-spread', () => {
   const random = mulberry32(5104);
   let compared = 0, held = 0, deeper = 0;
   for (const {name, market: m} of MARKETS) {
@@ -377,7 +379,7 @@ test('with a half-spread variant, the drawdown is the one the fill log gives whe
           const {maxDrawdownPct, exposure, ...rest} = on;
           assert.deepEqual(rest, off, `${label}: detail changes no other number`);
           assert.deepEqual(exposure, plain.exposure, `${label}: the trade set is the same, so the exposure is`);
-          const expected = fromLog(p, trades, halfAt);
+          const expected = drawdownFromLog(p, trades, halfAt);
           assert.ok(Math.abs(maxDrawdownPct - expected) <= 1e-9, `${label}: ${maxDrawdownPct} vs ${expected}`);
           compared++; if (trades.length) held++; if (maxDrawdownPct > plain.maxDrawdownPct + 1e-9) deeper++;
         }
@@ -386,6 +388,108 @@ test('with a half-spread variant, the drawdown is the one the fill log gives whe
   }
   // The comparison is only worth something if positions were held and the wider half-spread showed in the marks.
   assert.ok(compared >= 100 && held >= 30 && deeper >= 10, `compared ${compared}, held ${held}, deeper ${deeper}`);
+});
+
+test('hand case: with a half-spread variant and a delay, the next open or a phase offset, the mark is the close less that half-spread', () => {
+  // LINK falls to 9.8 at frame 5, so the decision there buys. With a delay of 1 the buy fills on frame 6 (close 9.9)
+  // and the frame-10 decision's sell fills on frame 11 (10.2). The account is lowest on frame 7 (close 9).
+  const dip = [10, 10, 10, 10, 10, 9.8, 9.9, 9, 10, 10, 10.2, 10.2, 10.2, 10.2, 10.2, 10.2];
+  const market = handMarket(dip), prepared = prepareWindow(market, WINDOW);
+  // Bought at price e with half-spread hIn, marked at 9 with half-spread h: the drop from the starting 1000.
+  const drawdown = (e, hIn, h) =>
+    100 * (1000 - (500 + (500 / 1.0002) / (e * (1 + hIn) * 1.0002) * 9 * (1 - h) * 0.9998 * 0.9998)) / 1000;
+  const rows = market.LINK.time.length, flat = new Float64Array(market.BTC.time.length).fill(100);
+  // Frame 6 opens at 9.85 and frame 7 at 8.6, below its close. Frame 6 trades between 9.801 and 9.999 (half-spread
+  // 0.198 / 19.8, 1%) and frame 7 between 8.55 and 9.45 (0.9 / 18, 5%). Every other minute has the 3 bps floor.
+  const open = Float64Array.from(market.LINK.close), high = Float64Array.from(open), low = Float64Array.from(open);
+  open[2 + 6] = 9.85; open[2 + 7] = 8.6;
+  high[2 + 6] = 9.999; low[2 + 6] = 9.801; high[2 + 7] = 9.45; low[2 + 7] = 8.55;
+  const candles = {BTC: {open: flat, high: flat, low: flat}, LINK: {open, high, low}};
+  assert.equal(rows, 18);
+  const extra = {extraHalfSpreadBps: 397}, range = {rangeHalfSpread: {minBps: 3}, candles};   // 397 + 3 = 400 bps
+  const check = (options, fills, expected, label) => {
+    const trades = [], run = variant.simulate(market, prepared, SETTING, DEFAULT, {...options, detail: true, trades});
+    assert.deepEqual(trades.map(t => [t.side, t.a, t.i]), fills, label);
+    close(run.maxDrawdownPct, expected, label);
+    return run;
+  };
+  const delayed = [['buy', 1, 6], ['sell', 1, 11]];
+  const run = check({...extra, delayFrames: 1}, delayed, drawdown(9.9, 0.04, 0.04), 'delay 1, 400 bps');
+  assert.equal(run.exposure.LINK, 5 / 16);   // held after frames 6 to 10
+  // 8.076%; marking at the default 3 bps would give 6.342%.
+  assert.equal(run.maxDrawdownPct.toFixed(3), '8.076');
+  assert.equal(drawdown(9.9, 0.04, 0.0003).toFixed(3), '6.342');
+  check({...range, delayFrames: 1}, delayed, drawdown(9.9, 0.01, 0.05), 'delay 1, range-linked');
+  // Bought at frame 6's open; still marked at frame 7's close (9), not at its open (8.6).
+  check({...extra, delayFrames: 1, fillPrice: 'open', candles}, delayed, drawdown(9.85, 0.04, 0.04), 'next open, 400 bps');
+  check({...range, delayFrames: 1, fillPrice: 'open'}, delayed, drawdown(9.85, 0.01, 0.05), 'next open, range-linked');
+  // Phase 5: the run starts at minute 5, so its frame 0 is minute 5 (the buy, at 9.8) and frame 5 is minute 10 (the
+  // sell). The low is minute 7 again, frame 2 of the run, and its half-spread is minute 7's own.
+  const shifted = [['buy', 1, 0], ['sell', 1, 5]];
+  check({...extra, phaseMinutes: 5}, shifted, drawdown(9.8, 0.04, 0.04), 'phase 5, 400 bps');
+  check({...range, phaseMinutes: 5}, shifted, drawdown(9.8, 0.0003, 0.05), 'phase 5, range-linked');
+});
+
+test('with a half-spread variant and a delay, the next open or a phase offset, the drawdown is the one the fill log gives', () => {
+  // The same replay as above, for the options that move a fill away from its decision's frame and close. It catches a
+  // mark that goes back to the default half-spread when one of them is on, and a mark at the open when fills are.
+  // The log is not taken on trust: each fill's frame and price are checked against the candles first.
+  const TIMINGS = [{delayFrames: 1}, {delayFrames: 3}, {delayFrames: 1, fillPrice: 'open'}, {delayFrames: 2, fillPrice: 'open'},
+    {phaseMinutes: 2}, {phaseMinutes: 3, delayFrames: 1, fillPrice: 'open'}];
+  const random = mulberry32(71314), slip = DEFAULT.slippageBps / 10000;
+  const seen = new Map();   // per timing and half-spread: runs compared, and runs in which a wrong mark would show
+  for (const {name, market: m} of MARKETS) {
+    // Candles: the open is 0.3% above or below the close, and every other minute has a range of 0.4% either side of
+    // its close (the others 0.3%), so opens differ from closes and half-spreads differ from one frame to the next.
+    const candles = Object.fromEntries(ASSETS.map(asset => [asset, {
+      open: Float64Array.from(m[asset].close, (c, row) => c * (row % 3 ? 1.003 : 0.997)),
+      high: Float64Array.from(m[asset].close, (c, row) => c * (row % 2 ? 1.004 : 1.003)),
+      low: Float64Array.from(m[asset].close, (c, row) => c * (row % 2 ? 0.996 : 0.997))}]));
+    for (const window of windowsOf(m, random, 3)) {
+      const nominal = prepareWindow(m, window);
+      const settings = settingsOf(random, 24).filter(s => !s.holdThrough && s.stopLossBps === 0);
+      for (const timing of TIMINGS) {
+        // With a phase offset the run's frames are those of the window that starts m minutes later.
+        const p = prepareWindow(m, {start: window.start + (timing.phaseMinutes ?? 0) * MINUTE, end: window.end});
+        const closes = [p.close.BTC, p.close.LINK], candle = (a, i, field) => candles[ASSETS[a]][field][p.index[ASSETS[a]][i]];
+        const opens = [0, 1].map(a => Float64Array.from(closes[a], (c, i) => candle(a, i, 'open')));
+        const rangeHalf = (a, i) => Math.max(0.0003, (candle(a, i, 'high') - candle(a, i, 'low')) / (2 * closes[a][i]));
+        for (const setting of settings) {
+          const plain = variant.simulate(m, nominal, setting, DEFAULT, {...timing, candles, detail: true});
+          for (const [kind, spread, halfAt] of [['extra', {extraHalfSpreadBps: 47}, () => 0.005], ['range', {rangeHalfSpread: {minBps: 3}}, rangeHalf]]) {
+            const label = `${name} ${setting.id} ${JSON.stringify(timing)} ${kind}`;
+            const options = {...timing, ...spread, candles}, trades = [];
+            const off = variant.simulate(m, nominal, setting, DEFAULT, options);
+            const on = variant.simulate(m, nominal, setting, DEFAULT, {...options, detail: true, trades});
+            if (!off.valid) { assert.deepEqual(on, off); continue; }
+            const {maxDrawdownPct, exposure, ...rest} = on;
+            assert.deepEqual(rest, off, `${label}: detail changes no other number`);
+            assert.deepEqual(exposure, plain.exposure, `${label}: the trade set is the same, so the exposure is`);
+            assert.equal(on.variant.scoreStart, p.scoreStart, `${label}: the run's window is the shifted one`);
+            for (const t of trades) {
+              const closeOut = t.i === p.shared - 1, side = t.side === 'buy' ? 1 : -1;
+              assert.equal(t.i, closeOut ? t.decision : t.decision + (timing.delayFrames ?? 0), `${label}: fill frame`);
+              const mid = (timing.fillPrice === 'open' && !closeOut ? opens : closes)[t.a][t.i];
+              close(t.price, mid * (1 + side * halfAt(t.a, t.i)) * (1 + side * slip), `${label}: fill price`);
+            }
+            const expected = drawdownFromLog(p, trades, halfAt);
+            assert.ok(Math.abs(maxDrawdownPct - expected) <= 1e-9, `${label}: ${maxDrawdownPct} vs ${expected}`);
+            const key = `${JSON.stringify(timing)} ${kind}`, count = seen.get(key) ?? {compared: 0, half: 0, open: 0};
+            const differs = other => Math.abs(other - expected) > 1e-6;
+            count.compared++;
+            if (differs(drawdownFromLog(p, trades, () => 0.0003))) count.half++;
+            if (differs(drawdownFromLog(p, trades, halfAt, opens))) count.open++;
+            seen.set(key, count);
+          }
+        }
+      }
+    }
+  }
+  // Every combination must have runs in which a mark at the default half-spread, or at the open, gives another
+  // drawdown. Without them the comparison above would pass whatever the mark did.
+  assert.equal(seen.size, TIMINGS.length * 2);
+  for (const [key, {compared, half, open}] of seen)
+    assert.ok(compared >= 40 && half >= 10 && open >= 10, `${key}: compared ${compared}, half-spread ${half}, open ${open}`);
 });
 
 test('hand case: the phase offset replays the window from m minutes later, which moves the decision grid', () => {

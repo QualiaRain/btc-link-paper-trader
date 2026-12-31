@@ -1,11 +1,13 @@
 // VARIANT of research/fastsim.mjs for post-run diagnostics (research/diagnostics/run.mjs). Simulated cash only.
-// It is a copy of research/fastsim.mjs with a few additions, each marked "VARIANT". With every variant option off
-// it gives exactly what research/fastsim.mjs gives (research/diagnostics/variant-sim.test.mjs checks this on
-// synthetic markets). The variants are NOT engine rules and no engine checks them; their answer sheet is the
-// hand-computed cases in research/diagnostics/variant-sim.test.mjs. Nothing the study or the held-out code runs
-// imports this file. The variant options (see simulate() at the end):
+// It is a copy of research/fastsim.mjs as it was before that file's `delayed` option was added (PR #19), with a few
+// additions, each marked "VARIANT". With every variant option off it gives exactly what research/fastsim.mjs gives
+// (research/diagnostics/variant-sim.test.mjs checks this on synthetic markets). The variants are NOT engine rules
+// and no engine checks them; their answer sheet is the hand-computed cases in
+// research/diagnostics/variant-sim.test.mjs. For a one-frame delay that file also compares the result with
+// research/fastsim.mjs's `delayed` option. Nothing the study or the held-out code runs imports this file. The
+// variant options (see simulate() at the end):
 //   delayFrames         a decision's trades are made k shared frames later (the one-minute delay of the superseded
-//                       held-out contract draft on the PR #11 branch, cf6f877, generalised to k frames).
+//                       research/HELDOUT_CONTRACT.md, robustness check 2, generalised to k frames).
 //   fillPrice           'close' (default) or 'open': with a delay, decision fills use the fill frame's open.
 //   extraHalfSpreadBps  added to the half-spread at every fill; the buy test still sees the costs object only, so
 //                       the trade set is the one the costs object gives.
@@ -301,13 +303,13 @@ function run(prepared, s, c, detail, v = OFF) {   // VARIANT: v
     decisionFrame = i;   // VARIANT
     let scanFrom = i + 1;   // VARIANT: the first frame the scan below marks
     if (v.delayFrames > 0) {
-      // VARIANT: a delay of k frames (the one-minute delay of the superseded held-out contract draft on the PR #11
-      // branch, cf6f877, robustness check 2, generalised to k frames; not part of any open PR). The buy tests
-      // are this decision's, unchanged; its trades are made at the fill frame f = i + k, the k-th next shared frame
-      // whatever the gaps, in the engine's order there (sell everything, size the budget from the cash after those
-      // sells, then BTC and LINK at f's prices). When f is the window's last frame, or at or after the next decision
-      // frame, the trades are not made: positions stay until that decision's own trades or the close-out. Frames i
-      // to f - 1 are marked with the positions before the delayed trades; the scan below marks f on, after them.
+      // VARIANT: a delay of k frames (the one-minute delay of the superseded research/HELDOUT_CONTRACT.md,
+      // robustness check 2, generalised to k frames). The buy tests are this decision's, unchanged; its trades are
+      // made at the fill frame f = i + k, the k-th next shared frame whatever the gaps, in the engine's order there
+      // (sell everything, size the budget from the cash after those sells, then BTC and LINK at f's prices). When f
+      // is the window's last frame, or at or after the next decision frame, the trades are not made: positions stay
+      // until that decision's own trades or the close-out. Frames i to f - 1 are marked with the positions before
+      // the delayed trades; the scan below marks f on, after them.
       // skippedTrades counts only decisions that had something to trade (a held position or a passing buy test),
       // so it is the same with detail on or off (stops are refused with any variant, so stopped is always 0 here).
       const f = i + v.delayFrames, next = k + 1 < decisions ? schedule[k + 1] : n - 1;
