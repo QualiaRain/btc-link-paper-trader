@@ -11,3 +11,4 @@ web/public/assets/
 *.egg-info/
 .research-data/
 .research-data-binance/
+.heldout-data/
