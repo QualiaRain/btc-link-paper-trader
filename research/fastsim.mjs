@@ -320,7 +320,7 @@ function benchmark(mids, n, initial, c) {
 // scored frames after whose processing the asset is held.
 // options.delayed = true runs the one-minute-delay variant of research/HELDOUT_CONTRACT.md (see run()): only for a
 // setting without hold-through and without a stop loss, the setting that contract tests. It is not an engine rule
-// and nothing checks it against the engine; its answer sheet is the hand-computed cases in research/heldout.test.mjs.
+// and nothing checks it against the engine; its answer sheet is the hand-computed cases in research/fastsim-delay.test.mjs.
 export function simulate(market, prepared, setting, costs, options = {detail: false}) {
   const s = readSetting(setting), c = readCosts(costs), delayed = options?.delayed === true;
   if (delayed && (s.holdThrough || s.stopLossBps !== 0)) fail('The one-minute delay is defined only without hold-through and without a stop loss');

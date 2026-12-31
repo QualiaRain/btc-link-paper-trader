@@ -22,7 +22,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // Offline in this process whatever the code under test does: a regression that let an offline run, or a run without a
 // stub, fall back to the real fetch must fail its test, not contact the archive host. Loopback stays reachable. The
-// same guard as research/heldout.test.mjs.
+// same guard as research/fetch-candles.test.mjs.
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, ...rest) => {
   const {hostname, origin} = new URL(String(url));
