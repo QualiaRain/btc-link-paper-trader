@@ -21,6 +21,9 @@ const sections = text => {
   return new Map([...out].map(([k, v]) => [k, v.join('\n').trim()]));
 };
 
+// The held-out section's heading. Until 2026-12-30 it was 'What this means for the held-out test (agent proposal)'.
+const HELD_OUT = 'The held-out test of this setting (stopped by J on 2026-12-30)';
+
 test('the committed DIAGNOSTICS.md is what the committed records render to', () => {
   assert.equal(renderCommitted(), REPORT);
   assert.ok(crossVenueMatches(DIAG, CROSS), 'the committed cross-venue record belongs to the committed trade set');
@@ -28,7 +31,9 @@ test('the committed DIAGNOSTICS.md is what the committed records render to', () 
   assert.equal(renderDiagnostics(DIAG, CROSS, STRESS), REPORT);
 });
 
-test('the report opens with what it is, then the reproduction, the summary and the held-out proposal, in that order', () => {
+// Named '... and the held-out proposal, in that order' until the held-out section stopped being a proposal. The
+// assertions are unchanged.
+test('the report opens with what it is, then the reproduction, the summary and the held-out section, in that order', () => {
   assert.ok(REPORT.startsWith(`# ${TITLE}\n`));
   assert.deepEqual([...sections(REPORT).keys()], SECTIONS);
   const what = sections(REPORT).get('What this is');
@@ -80,15 +85,36 @@ test('the summary headings are read from the numbers, not fixed', () => {
   assert.match(sections(renderDiagnostics(copy, null)).get('Summary'), /\*\*Does not survive the default costs\./);
 });
 
-test('the held-out section is an agent proposal that states the decision without making it', () => {
-  const held = sections(REPORT).get('What this means for the held-out test (agent proposal)');
-  assert.match(held, /^\*Agent proposal\. It is not decided here; J decides\./);
-  assert.match(held, /\*\*Stop the line\.\*\*/);
-  // The original assertion named the second course after the pull request alone:
-  // assert.match(held, /\*\*Run PR 15 with amendments fixed before the freeze\.\*\*/);
-  // The section now names the draft by its file and pull request first, then calls it "the draft".
-  assert.match(held, /Its held-out test is drafted as `research\/HOLDOUT_R\.md` in PR #15\./);
-  assert.match(held, /\*\*Run the draft with amendments fixed before the freeze\.\*\*/);
+// Until 2026-12-30 this section was an agent proposal on an open decision. This test was then named 'the held-out
+// section is an agent proposal that states the decision without making it' and required these of it:
+//   const held = sections(REPORT).get('What this means for the held-out test (agent proposal)');
+//   assert.match(held, /^\*Agent proposal\. It is not decided here; J decides\./);
+//   assert.match(held, /\*\*Stop the line\.\*\*/);
+//   assert.match(held, /Its held-out test is drafted as `research\/HOLDOUT_R\.md` in PR #15\./);
+//   assert.match(held, /\*\*Run the draft with amendments fixed before the freeze\.\*\*/);
+// and, before that, /\*\*Run PR 15 with amendments fixed before the freeze\.\*\*/. Those caught a section that took
+// the decision for J or dropped one of the two courses. J has since decided (research/HOLDOUT_R.md on main), so a
+// section that still set out courses would be false. The assertions below catch a section that misstates the
+// decision, says more of J than that record does, gives a figure the records do not, or still reads as an open
+// choice. The last three assertions are the original ones, unchanged.
+test('the held-out section states the decision as the decision record gives it, and no open choice', () => {
+  const held = sections(REPORT).get(HELD_OUT);
+  assert.match(held, /^\*Evidence: the decision is as recorded in `research\/HOLDOUT_R\.md`\./);
+  assert.match(held, /J stopped the held-out test of this setting on 2026-12-30\. `research\/HOLDOUT_R\.md` records the decision and the reasons; it says an agent recommended stopping and J agreed\./);
+  assert.match(held, /The rules were never frozen and the test was never run, so there is no evidence from new data about this setting, for or against\./);
+  assert.match(held, /They do not show that the setting fails on new data\. The record's label stands as written\./);
+  assert.doesNotMatch(held, /J faces|J decides|J chooses|if merged|is drafted|two courses|Stop the line/);
+  // The decision record itself says what the section says of it.
+  const record = read('../HOLDOUT_R.md');
+  assert.match(record, /\*\*Status: STOPPED by J on 2026-12-30/);
+  assert.match(record, /An agent recommended stopping, for the reasons below, and J agreed\./);
+  assert.match(record, /The rules were never frozen, the test was never run/);
+  // The three figures it takes from this report are the records' own.
+  const phase2 = DIAG.phases.byPhase.find(x => x.phaseMinutes === 2).confirmation.mean, top = DIAG.trades.confirmation.summary;
+  assert.ok(held.includes(`break even at a fee of ${DIAG.fees.breakEven.sameFrame.confirmation.feeBps.toFixed(1)} bps per fill. At ` +
+    `${DIAG.parameters.retailFeeBps} bps per fill they return ${DIAG.fees.retail.confirmation.mean.toFixed(3)}% per window`));
+  assert.ok(held.includes(`The ${top.top.count} best of ${top.trades} trades make ${Math.round(100 * top.top.share)}% of the net`));
+  assert.ok(held.includes(`two minutes later gives +${phase2.toFixed(3)}% per window, against +${DIAG.baseline.default.confirmation.mean.toFixed(3)}% as recorded`));
   assert.doesNotMatch(held, /PR 15\b/);
   assert.doesNotMatch(held, /\b(we|I) (recommend|propose that J|suggest that J)\b/i);
   assert.doesNotMatch(held, /\bshould\b/i);
@@ -160,9 +186,17 @@ test('the cross-venue summary says the 7% line was drawn after looking, and name
   assert.ok(day('2024-01-03').coinbasePct - day('2024-01-03').venuePct < 0);
 });
 
-test('the delay is cited to the superseded contract draft on the PR #11 branch, not to an open PR', () => {
+// This test was 'the delay is cited to the superseded contract draft on the PR #11 branch, not to an open PR' and
+// required: /superseded held-out contract draft on the PR #11 branch \(commit cf6f877\)\. That draft is not part of PR 15/.
+// It caught a citation to an open pull request. PR #19 has since put that contract on main as
+// research/HELDOUT_CONTRACT.md, and research/HOLDOUT_R.md is now the decision record, so the old sentence would send a
+// reader to the wrong place. The new assertions catch a citation that does not name the file on main, and a claim
+// that the comparison with fastsim's delayed option shows more than agreement. The last assertion is the original.
+test('the delay is cited to the superseded contract on main, and its comparison with fastsim is not overstated', () => {
   const delay = sections(REPORT).get('2. Delay');
-  assert.match(delay, /superseded held-out contract draft on the PR #11 branch \(commit cf6f877\)\. That draft is not part of PR 15/);
+  assert.match(delay, /The one-minute case is robustness check 2 of the superseded 14-window contract, `research\/HELDOUT_CONTRACT\.md`, which was never frozen or run\. The later 24-window draft \(commit c637265\) defined no delay\./);
+  assert.match(delay, /The two follow the same draft, so that shows they agree, not that both are right\./);
+  assert.match(read('../HELDOUT_CONTRACT.md'), /^2\. \*\*One-minute delay:\*\*/m);
   assert.doesNotMatch(REPORT, /contract draft at commit cf6f877/);
 });
 
@@ -173,11 +207,19 @@ test('the cost heading is three-way: both wide rows down, both up, or mixed', ()
   assert.ok(summary.includes('**Survives the default costs. Above zero at a 60 bps half-spread only, not at 90 bps per fill.**'));
 });
 
-test('the held-out section points to PR #18 as a pull request, true before and after it merges', () => {
-  const held = sections(REPORT).get('What this means for the held-out test (agent proposal)');
-  assert.match(held, /PR #18, if merged, carries a fuller proposal of amendments to fix before the freeze, in `research\/HOLDOUT_R_AMENDMENTS_PROPOSED\.md`\. It also lists a third course: freeze the draft as written \(Self-reported: that file at commit 5b02ea1\)\./);
+// This test was 'the held-out section points to PR #18 as a pull request, true before and after it merges' and
+// required: /PR #18, if merged, carries a fuller proposal of amendments to fix before the freeze, in
+// `research\/HOLDOUT_R_AMENDMENTS_PROPOSED\.md`\. It also lists a third course: freeze the draft as written
+// \(Self-reported: that file at commit 5b02ea1\)\./, and found the stress line by its opening 'PR #18 also carries a
+// second stress implementation'. It caught wording that would be false once PR #18 merged. PR #18 was closed without
+// merging on 2026-12-31, so "if merged" and "carries" are now the false wording. The new assertions catch a section
+// that speaks of PR #18 as open or of its files as on main. Everything from the stress line's numbers down is unchanged.
+test('the held-out section says PR #18 was closed without merging, and keeps the comparison with its stress output', () => {
+  const held = sections(REPORT).get(HELD_OUT);
+  assert.match(held, /PR #18, a proposal to harden the test, was closed without merging on 2026-12-31\. Its files are not on `main`\. It held a second stress implementation: `research\/fastsim-stress\.mjs`, run by `research\/heldout-r-stress-values\.mjs`\./);
+  assert.doesNotMatch(held, /HOLDOUT_R_AMENDMENTS_PROPOSED|PR #18 (also )?carries|a third course/);
   // The comparison with PR #18's stress output: every number read from the committed record, graded Measured.
-  const line = held.split('\n').find(l => l.startsWith('PR #18 also carries a second stress implementation'));
+  const line = held.split('\n').find(l => l.startsWith('PR #18, a proposal to harden the test, was closed without merging'));
   assert.ok(line, 'the stress line is there');
   const differ = STRESS.pairs.filter(x => !x.same);
   assert.equal(STRESS.compared, STRESS.pairs.length);
@@ -192,8 +234,9 @@ test('the held-out section points to PR #18 as a pull request, true before and a
   const stale = JSON.parse(JSON.stringify(DIAG));
   stale.latency.delay1Close.confirmation.mean += 1e-9;
   for (const [d, s] of [[DIAG, null], [stale, STRESS]]) {
-    const other = sections(renderDiagnostics(d, CROSS, s)).get('What this means for the held-out test (agent proposal)');
-    assert.match(other, /PR #18 also carries a second stress implementation: `research\/fastsim-stress\.mjs`, run by `research\/heldout-r-stress-values\.mjs`\. No comparison of it with this record is included here\./);
+    const other = sections(renderDiagnostics(d, CROSS, s)).get(HELD_OUT);
+    // Originally /PR #18 also carries a second stress implementation: ... No comparison of it with this record is included here\./.
+    assert.match(other, /It held a second stress implementation: `research\/fastsim-stress\.mjs`, run by `research\/heldout-r-stress-values\.mjs`\. No comparison of it with this record is included here\./);
     assert.doesNotMatch(other, /bit for bit/);
   }
 });
