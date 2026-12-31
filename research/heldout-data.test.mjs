@@ -14,6 +14,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
+import {Worker} from 'node:worker_threads';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {fetchHistoricalRange} from '../replay.js';
 import {COINBASE_URL, LOOPBACK_SOURCE, MAX_WAIT_MS, SOURCE, fetchCandles, retryDelayMs} from './heldout-fetcher.mjs';
@@ -21,6 +22,24 @@ import {ASSETS, CHUNK, EXCHANGE_ORIGIN, EXPLORATION_FROM, LOOPBACK_SOURCE as DAT
   REMAKE_MANIFEST, SOURCE as DATASET_SOURCE, coverage, explorationMonths, httpDates, loadSeries, publicManifest, readManifest, receiptDated,
   receiptsSummary, seriesFromRows, storeCompleteness} from './heldout-dataset.mjs';
 import {TEST_STORE_NOW, writeTestStore} from './test-store.mjs';
+
+// Offline in this process whatever the code under test does and whenever it does it: work that a failed test leaves
+// running finds this fetch, not the real one. Loopback stays reachable. The same guard as research/heldout.test.mjs.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, ...rest) => {
+  const {hostname, origin} = new URL(String(url));
+  if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`offline test: a request to ${origin} was attempted`);
+  return realFetch(url, ...rest);
+};
+// Child processes and worker threads (research/test-store.mjs starts one per store) have a fetch of their own, which
+// the guard does not cover: they get a dead proxy, so they cannot reach the network either. A worker reads it from
+// this process's environment when it starts. NODE_OPTIONS silences one warning, that Node's proxy support is
+// experimental, so that the tests below can still require an empty stderr.
+const OFFLINE_ENV = {HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9',
+  http_proxy: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', NODE_USE_ENV_PROXY: '1',
+  NODE_OPTIONS: '--disable-warning=UNDICI-EHPA'};
+Object.assign(process.env, OFFLINE_ENV);
+const realSetTimeout = globalThis.setTimeout;   // for a test that mocks timers and still has to wait for real work
 
 const CLI = fileURLToPath(new URL('./heldout-fetcher.mjs', import.meta.url));
 const TEST_STORE = fileURLToPath(new URL('./test-store.mjs', import.meta.url)), DATASET = fileURLToPath(new URL('./heldout-dataset.mjs', import.meta.url));
@@ -370,17 +389,19 @@ test('request URLs are the ones replay.js builds, except that the last chunk sto
     for (let i = 0; !done; i++) {
       assert.ok(i < 5000, 'the fetch did not settle');
       t.mock.timers.tick(stepMs);
-      await new Promise(resolve => setImmediate(resolve));
+      // A real millisecond, not only a turn of the event loop: replay.js hashes each answer on a pool thread, which
+      // takes real time, and 5000 bare turns can pass in 30 ms, before a loaded machine has run that thread.
+      await new Promise(resolve => realSetTimeout(resolve, 1));
     }
     return outcome;
   };
   const from = utc('2025-09-29'), byAsset = (urls, asset) => urls.filter(url => url.includes(`/products/${asset}-USD/`));
   // replay.js itself, on the same buckets: its `first-MINUTE` is 2025-09-29T00:00Z, its `e` the close 2025-09-30T00:00Z.
-  const theirs = [], realFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = realFetch; });
+  const theirs = [], guardedFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = guardedFetch; });
   globalThis.fetch = async url => { theirs.push(String(url)); return new Response('[]'); };
   const replay = await settle(fetchHistoricalRange({start: from + 61 * MINUTE, end: RESERVED_FROM, warmupMinutes: 60}), 350);
-  globalThis.fetch = realFetch;
+  globalThis.fetch = guardedFetch;
   assert.match(replay.error.message, /Exact start\/end close missing/);   // the stub serves no rows; only the URLs matter
   const mine = [];
   const stub = async url => { mine.push(String(url)); return new Response('[]', {headers: {date: HTTP_DATE}}); };
@@ -784,7 +805,7 @@ test('writeTestStore: a whole honest store that storeCompleteness accepts and lo
     }
     console.log(JSON.stringify(outcomes));`;
   const attempt = (where, tried) => new Promise(resolve => execFile(process.execPath, ['--input-type=module', '-e', script],
-    {cwd: where, env: {PATH: process.env.PATH, TEST_DIRS: JSON.stringify(tried)}}, (error, stdout, stderr) => resolve({stdout, stderr})));
+    {cwd: where, env: {PATH: process.env.PATH, ...OFFLINE_ENV, TEST_DIRS: JSON.stringify(tried)}}, (error, stdout, stderr) => resolve({stdout, stderr})));
   const refusal = dir => `writeTestStore: ${dir} is the default store .research-data or inside it; a test store is never written there; refused`;
   const {stdout, stderr} = await attempt(cwd, dirs);
   assert.equal(stderr, '');
@@ -2325,9 +2346,33 @@ test('a caller-supplied fetch never writes into the default store: without a dir
     }
     console.log(JSON.stringify(outcomes));`;
   const {stdout, stderr} = await new Promise(resolve => execFile(process.execPath, ['--input-type=module', '-e', script],
-    {cwd, env: {PATH: process.env.PATH, TEST_CASES: JSON.stringify(cases.map(([options]) => options))}}, (error, stdout, stderr) => resolve({stdout, stderr})));
+    {cwd, env: {PATH: process.env.PATH, ...OFFLINE_ENV, TEST_CASES: JSON.stringify(cases.map(([options]) => options))}}, (error, stdout, stderr) => resolve({stdout, stderr})));
   assert.equal(stderr, '');
   assert.deepEqual(JSON.parse(stdout), cases.map(([, outcome]) => [outcome, outcome.startsWith('fetched') ? 5 : 0]));
   assert.deepEqual(filesIn(cwd), ['own/candles/BTC/2025-09.f64', 'own/manifest.json', 'own/receipts/BTC/2025-09.jsonl',
     'own/second/candles/BTC/2025-09.f64', 'own/second/manifest.json', 'own/second/receipts/BTC/2025-09.jsonl']);   // and no .research-data
+});
+
+// The request is made with a signal that is already aborted: without the guard, Node's fetch rejects it with an
+// AbortError before any I/O, so this test fails without the guard but can never send the request.
+test('offline guard: a request to the exchange is refused before any I/O, and loopback still answers', async t => {
+  const refused = /^Error: offline test: a request to https:\/\/api\.exchange\.coinbase\.com was attempted$/;
+  for (const url of [`${COINBASE_URL}/products/BTC-USD/candles`, new URL(COINBASE_URL)])
+    await assert.rejects(fetch(url, {signal: AbortSignal.abort()}), refused);
+  const server = await startServer(t), {port} = new URL(server.baseUrl);
+  const query = '/products/BTC-USD/candles?granularity=60&start=2025-09-29T00:00:00.000Z&end=2025-09-29T00:00:00.000Z';
+  for (const host of ['127.0.0.1', 'localhost']) assert.equal((await fetch(`http://${host}:${port}${query}`)).status, 200);
+  assert.equal(server.state.requests.length, 2);
+});
+
+// 127.0.0.2 is loopback too, but not on the dead proxy's NO_PROXY list, so it stands in for an outside host: with the
+// proxy the refused connection is the proxy's (127.0.0.1:9), without it 127.0.0.2's own. Neither leaves the machine.
+test('offline guard: a worker thread and a child process get the dead proxy', async () => {
+  const code = "fetch('https://127.0.0.2:2/').then(() => 'answered', error => String(error.cause?.address)).then(TELL)";
+  const inWorker = await new Promise((resolve, reject) => new Worker(code.replace('TELL', "text => require('node:worker_threads').parentPort.postMessage(text)"),
+    {eval: true, execArgv: [], stderr: true}).once('message', resolve).once('error', reject));
+  assert.equal(inWorker, '127.0.0.1');
+  const inChild = await new Promise(resolve => execFile(process.execPath, ['-e', code.replace('TELL', 'console.log')],
+    {env: {PATH: process.env.PATH, ...OFFLINE_ENV}}, (error, stdout, stderr) => resolve({stdout, stderr})));
+  assert.deepEqual(inChild, {stdout: '127.0.0.1\n', stderr: ''});
 });

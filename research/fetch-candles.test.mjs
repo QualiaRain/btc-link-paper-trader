@@ -17,6 +17,16 @@ import {COINBASE_URL, LOOPBACK_SOURCE, MAX_WAIT_MS, SOURCE, fetchCandles, retryD
 import {ASSETS, EXPLORATION_FROM, MINUTE, RESERVED_FROM, SOURCE as DATASET_SOURCE, coverage, explorationMonths, loadSeries,
   publicManifest, receiptsSummary, seriesFromRows, storeCompleteness} from './dataset.mjs';
 
+// Offline in this process whatever the code under test does and whenever it does it: work that a failed test leaves
+// running finds this fetch, not the real one. Loopback stays reachable. The same guard as research/heldout.test.mjs.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, ...rest) => {
+  const {hostname, origin} = new URL(String(url));
+  if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`offline test: a request to ${origin} was attempted`);
+  return realFetch(url, ...rest);
+};
+const realSetTimeout = globalThis.setTimeout;   // for a test that mocks timers and still has to wait for real work
+
 const CLI = fileURLToPath(new URL('./fetch-candles.mjs', import.meta.url));
 const SAMPLE = fileURLToPath(new URL('../data/sample.json', import.meta.url));
 const utc = text => Date.parse(`${text}T00:00:00Z`);
@@ -277,17 +287,19 @@ test('request URLs are the ones replay.js builds, except that the last chunk sto
     for (let i = 0; !done; i++) {
       assert.ok(i < 5000, 'the fetch did not settle');
       t.mock.timers.tick(stepMs);
-      await new Promise(resolve => setImmediate(resolve));
+      // A real millisecond, not only a turn of the event loop: replay.js hashes each answer on a pool thread, which
+      // takes real time, and 5000 bare turns can pass in 30 ms, before a loaded machine has run that thread.
+      await new Promise(resolve => realSetTimeout(resolve, 1));
     }
     return outcome;
   };
   const from = utc('2025-09-29'), byAsset = (urls, asset) => urls.filter(url => url.includes(`/products/${asset}-USD/`));
   // replay.js itself, on the same buckets: its `first-MINUTE` is 2025-09-29T00:00Z, its `e` the close 2025-09-30T00:00Z.
-  const theirs = [], realFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = realFetch; });
+  const theirs = [], guardedFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = guardedFetch; });
   globalThis.fetch = async url => { theirs.push(String(url)); return new Response('[]'); };
   const replay = await settle(fetchHistoricalRange({start: from + 61 * MINUTE, end: RESERVED_FROM, warmupMinutes: 60}), 350);
-  globalThis.fetch = realFetch;
+  globalThis.fetch = guardedFetch;
   assert.match(replay.error.message, /Exact start\/end close missing/);   // the stub serves no rows; only the URLs matter
   const mine = [];
   const stub = async url => { mine.push(String(url)); return new Response('[]', {headers: {date: 'Mon, 29 Sep 2025 00:00:00 GMT'}}); };
@@ -1412,4 +1424,16 @@ test('command line: a small fetch prints progress on stderr and a JSON summary o
   assert.deepEqual(server.state.requests.map(request => [request.start, request.end]), chunksOf(utc('2025-09-29'), RESERVED_FROM));
   assert.deepEqual(readRows(candleFile(dir, 'BTC', '2025-09')), rows);
   assert.ok(readReceipts(dir, 'BTC', '2025-09').every(receipt => receipt.url.startsWith('https://api.exchange.coinbase.com/products/BTC-USD/candles?')));
+});
+
+// The request is made with a signal that is already aborted: without the guard, Node's fetch rejects it with an
+// AbortError before any I/O, so this test fails without the guard but can never send the request.
+test('offline guard: a request to the exchange is refused before any I/O, and loopback still answers', async t => {
+  const refused = /^Error: offline test: a request to https:\/\/api\.exchange\.coinbase\.com was attempted$/;
+  for (const url of [`${COINBASE_URL}/products/BTC-USD/candles`, new URL(COINBASE_URL)])
+    await assert.rejects(fetch(url, {signal: AbortSignal.abort()}), refused);
+  const server = await startServer(t), {port} = new URL(server.baseUrl);
+  const query = '/products/BTC-USD/candles?granularity=60&start=2025-09-29T00:00:00.000Z&end=2025-09-29T00:00:00.000Z';
+  for (const host of ['127.0.0.1', 'localhost']) assert.equal((await fetch(`http://${host}:${port}${query}`)).status, 200);
+  assert.equal(server.state.requests.length, 2);
 });
