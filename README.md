@@ -83,6 +83,22 @@ The study was run on 2026-12-10, and its record is [research/RESULTS.md](researc
 
 See [research/README.md](research/README.md) for how the run was recorded and reproduced.
 
+## Binary-contract forecast research (offline)
+
+The companion scorecard evaluates simulated one-dollar binary contracts, including short-horizon BTC prediction contracts. The spot simulator still uses coin quantities and bid/ask exits. Binary contracts settle against a recorded YES/NO receipt. Keep their profit and return measures separate.
+
+Place a complete private snapshot in `.contract-data/` (ignored by git), then run:
+
+```sh
+node research/contract-scorecard.mjs .contract-data/snapshot.json
+```
+
+The input is a JSON row array or an object with `rows`. Each row has `ticker`, `issued`, `closes`, `decision`, `outcome`, `settled`, and `receipt`. Times are Unix milliseconds. Decision objects (or JSON strings) include matching `ticker`, `issued`, and `closes`, the `model`, `call` (yes/no), `trade` (boolean), and integer `price` and `fee` in ten-thousandths of a US dollar. A pending row has null outcome, settlement and receipt. A settled row must carry a receipt object (or JSON string) with matching outcome and settlement time.
+
+The report distinguishes forecast accuracy from simulated trades, includes skipped calls, pending cost, settled entry costs, fees, payouts, realized net profit and return on settled cost. It also groups by decision model. A winning traded contract pays $1; a losing contract pays $0. Pending records do not enter accuracy or realized profit. This is a descriptive scorecard, not a validated strategy or account-level return. It checks receipt consistency, but does not independently authenticate the feed.
+
+The command is offline, reads only its input, and never fetches, places orders, logs in, or invents missing outcomes. Keep private snapshots, URLs, credentials and actual forecast data outside the public repository. Use synthetic fixtures for tests (`npm run test:research`).
+
 ## Local development
 
 The original app needs no build or package installation:
