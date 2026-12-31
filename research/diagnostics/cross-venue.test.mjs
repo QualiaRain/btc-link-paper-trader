@@ -4,8 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {deflateRawSync, crc32} from 'node:zlib';
 import {assertDateAllowed, archiveUrl, verifyChecksum, unzipSingle, parseKlines, repriceAtVenue, HOST, fetchBytes,
   runCrossVenue, reportWith, Unreachable, Refused, archive} from './cross-venue.mjs';
@@ -289,3 +291,157 @@ test('a run that stops early keeps the published SHA-256 values of the record it
     assert.deepEqual(pins(JSON.parse(readFileSync(unreached, 'utf8'))), before);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
+
+// For the tests below: the committed record with the SHA-256 values of synthetic files (one whole day of klines each),
+// a stub archive host that serves them, and a store that is not one, so a run can complete without the candle store.
+const committedRecord = committedJson('cross-venue.json'), keyOf = f => `${f.symbol} ${f.date}`;
+const fileOf = key => `${key.replace(' ', '-1m-')}.zip`;
+const dayFile = (key, close) => zip(Array.from({length: 1440}, (_, m) => `${Date.parse(key.split(' ')[1]) + m * 60000},1,1,1,${close},1\n`).join(''));
+const SERVED = new Map(committedRecord.dates.map((key, k) => [fileOf(key), dayFile(key, 100 + k)]));
+const RECORD = {...committedRecord, files: committedRecord.files.map(f => ({...f, sha256: sha256(SERVED.get(fileOf(keyOf(f))))}))};
+const VALUES = new Map(RECORD.files.map(f => [keyOf(f), f.sha256]));
+const valuesOf = path => { const r = JSON.parse(readFileSync(path, 'utf8')); return new Map([...r.files, ...(r.carried ?? [])].map(f => [keyOf(f), f.sha256])); };
+const sorted = map => [...map].sort(([a], [b]) => (a < b ? -1 : 1));
+const serving = files => async url => {
+  const name = url.split('/').at(-1).replace('.CHECKSUM', ''), bytes = files.get(name);
+  return bytes ? {ok: true, status: 200, arrayBuffer: async () => (url.endsWith('.CHECKSUM') ? Buffer.from(`${sha256(bytes)}  ${name}\n`) : bytes)}
+    : {ok: false, status: 503};
+};
+const NO_STORE = {check() {}, load: () => ({time: new Float64Array(0), close: new Float64Array(0)})};
+async function inScratch(body) {
+  const dir = mkdtempSync(join(tmpdir(), 'diag-record-'));
+  const put = (name, value) => { const path = join(dir, name); writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value)); return path; };
+  try { await body(dir, put); } finally { rmSync(dir, {recursive: true, force: true}); }
+}
+
+test('no run loses a value of the record it replaces, whatever --published names', () => inScratch(async (dir, put) => {
+  const two = put('two.json', {...RECORD, files: RECORD.files.slice(0, 2)}), key = committedRecord.dates[5];
+  const swapped = new Map(SERVED).set(fileOf(key), dayFile(key, 7));
+  for (const [k, published] of [join(dir, 'absent.json'), '', null, two].entries()) {
+    const out = put(`out-${k}.json`, RECORD), label = `--published ${published}`;
+    const stopped = await runCrossVenue({out, published, report: null, cache: NO_CACHE, offline: true});
+    assert.equal(stopped.status, 'not-cached');
+    assert.deepEqual(sorted(valuesOf(out)), sorted(VALUES), label);
+    // A run that reads a file with other bytes does not replace the record, though --published has no value for it.
+    const before = readFileSync(out, 'utf8');
+    await assert.rejects(runCrossVenue({out, published, report: null, cache: join(dir, `cache-${k}`), fetcher: serving(swapped)}),
+      new RegExp(`${key}: SHA-256 .* differs from ${VALUES.get(key)}, recorded in .*out-${k}\\.json, which this run would replace; refused`), label);
+    assert.equal(readFileSync(out, 'utf8'), before, label);
+  }
+  // The values a run checks against are those of --published: without one, an offline run refuses a cached file.
+  const out = put('offline.json', RECORD), cache = join(dir, 'cached');
+  await runCrossVenue({out: null, published: null, report: null, cache, fetcher: serving(SERVED), store: NO_STORE});
+  await assert.rejects(runCrossVenue({out, published: null, report: null, cache, offline: true}), /only against itself; refused/);
+  // A stopped run that writes to a new file carries the values of --published into it.
+  const fresh = join(dir, 'fresh.json');
+  await runCrossVenue({out: fresh, published: out, report: null, cache: NO_CACHE, offline: true});
+  assert.deepEqual(sorted(valuesOf(fresh)), sorted(VALUES));
+  // Two records that disagree about a file are refused before anything is fetched.
+  const other = put('other.json', {...RECORD, files: RECORD.files.map((f, k) => (k === 5 ? {...f, sha256: 'a'.repeat(64)} : f))});
+  let calls = 0;
+  await assert.rejects(runCrossVenue({out, published: other, report: null, cache: NO_CACHE, fetcher: async () => { calls++; return {ok: false, status: 503}; }}),
+    new RegExp(`${keyOf(RECORD.files[5])}: .*offline\\.json records SHA-256 .*other\\.json records a{64}; refused`));
+  assert.equal(calls, 0);
+  assert.deepEqual(valuesOf(out), VALUES);
+}));
+
+test('a completed run follows the same rule: it carries, sorted, the values of the files its trade set does not need', () => inScratch(async (dir, put) => {
+  const diag = committedJson('diagnostics.json');
+  diag.trades.list.confirmation = diag.trades.list.confirmation.slice(0, 3);
+  const diagnostics = put('small.json', diag), cache = join(dir, 'cache');
+  // The record's order is reversed, so that a carried[] left in the order it was read in would show.
+  const reversed = {...RECORD, files: RECORD.files.toReversed()};
+  for (const stopFirst of [false, true]) {
+    const out = put(`out-${stopFirst}.json`, reversed), options = {diagnostics, out, published: out, report: null, store: NO_STORE};
+    if (stopFirst) {
+      assert.equal((await runCrossVenue({...options, cache: NO_CACHE, offline: true})).status, 'not-cached');
+      const {carried} = JSON.parse(readFileSync(out, 'utf8'));
+      assert.deepEqual(carried.map(f => [keyOf(f), f.sha256]), sorted(VALUES), 'a stopped run carries what the trade set does not need, too');
+    }
+    const done = await runCrossVenue({...options, cache, fetcher: serving(SERVED)});
+    assert.equal(done.status, 'ran');
+    assert.ok(done.files.length > 0 && done.files.length < 28 && done.files.every(f => f.matchesRecorded === true));
+    const read = new Set(done.files.map(keyOf));
+    assert.deepEqual(done.carried.map(f => [keyOf(f), f.sha256]), sorted(VALUES).filter(([key]) => !read.has(key)));
+    assert.deepEqual(sorted(valuesOf(out)), sorted(VALUES));
+  }
+}));
+
+test('a completed run for the committed trade set has the committed record\'s fields and carries nothing', () => inScratch(async (dir, put) => {
+  const out = put('out.json', RECORD), options = {out, published: out, report: null, cache: join(dir, 'cache'), fetcher: serving(SERVED), store: NO_STORE};
+  await runCrossVenue({...options, cache: NO_CACHE, offline: true});
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).carried.length, 28);
+  await runCrossVenue(options);
+  const done = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(Object.keys(done), Object.keys(committedRecord));
+  assert.deepEqual(done.files.map(f => [keyOf(f), f.sha256, f.verified, f.matchesRecorded]), sorted(VALUES).map(([key, value]) => [key, value, true, true]));
+}));
+
+test('the store check stands unless a test replaces it, and the command line cannot', () => inScratch(async (dir, put) => {
+  const out = put('out.json', RECORD), before = readFileSync(out, 'utf8');
+  put('manifest.json', {format: FORMAT, source: SOURCE, bounds: manifestBounds(), assets: {BTC: {months: {}}, LINK: {months: {}}}});
+  await assert.rejects(runCrossVenue({data: dir, out, published: out, report: null, cache: join(dir, 'cache'), fetcher: serving(SERVED)}),
+    /only on the complete exchange store/);
+  for (const flag of ['--store', '--fetcher']) {
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./cross-venue.mjs', import.meta.url)), '--offline', '--cache', NO_CACHE,
+      '--out', out, '--published', out, '--report', join(dir, 'report.md'), flag, 'x'], {encoding: 'utf8'});
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`Unknown or incomplete option: ${flag}`));
+  }
+  assert.equal(readFileSync(out, 'utf8'), before);
+}));
+
+test('a record with an entry that cannot be used is refused by name, at --published and at --out, and nothing is written', () => inScratch(async (dir, put) => {
+  const {verified, ...unmarked} = RECORD.files[1], value = unmarked.sha256, entry = change => ({...RECORD.files[1], ...change});
+  const carriedPin = {symbol: unmarked.symbol, date: unmarked.date, sha256: value};
+  const inFiles = f => ({...RECORD, files: RECORD.files.map((x, k) => (k === 1 ? f : x))}), name = `\\(${keyOf(unmarked)}\\)`;
+  const digits = 'sha256 is not 64 lower-case hexadecimal digits';
+  const cases = [
+    [inFiles(entry({sha256: 'A'.repeat(64)})), `files\\[1\\] ${name}: ${digits}`],
+    [inFiles(entry({sha256: value.slice(1)})), `files\\[1\\] ${name}: ${digits}`],
+    [inFiles(entry({sha256: [value]})), `files\\[1\\] ${name}: ${digits}`],
+    [inFiles(entry({verified: 'true'})), `files\\[1\\] ${name}: not marked verified: true`],
+    [inFiles(unmarked), `files\\[1\\] ${name}: not marked verified: true`],
+    [inFiles(entry({symbol: [unmarked.symbol]})), 'files\\[1\\] .*: Unknown symbol'],
+    [inFiles(entry({symbol: 'linkusdt'})), 'files\\[1\\] .*: Unknown symbol'],
+    [inFiles(entry({date: [unmarked.date]})), 'files\\[1\\] .*: Not a date'],
+    [inFiles(entry({date: '2024-1-3'})), 'files\\[1\\] .*: Not a date'],
+    [inFiles(null), 'files\\[1\\] .*: Unknown symbol'],
+    [{...RECORD, carried: [{...carriedPin, sha256: 'a'.repeat(64)}]}, `carried\\[0\\] ${name}: the record holds another SHA-256 for the same file`],
+    [{...RECORD, files: [], carried: [{...carriedPin, sha256: value.toUpperCase()}]}, `carried\\[0\\] ${name}: ${digits}`],
+    [{...RECORD, files: undefined}, 'not a cross-venue record'],
+    [{...RECORD, carried: {}}, 'not a cross-venue record'],
+  ];
+  const good = put('good.json', RECORD), report = put('report.md', 'the earlier report\n');
+  for (const [k, [record, message]] of cases.entries()) {
+    const bad = put(`bad-${k}.json`, record), before = readFileSync(bad, 'utf8');
+    for (const [out, published] of [[bad, bad], [bad, good], [good, bad]])
+      await assert.rejects(runCrossVenue({out, published, report, cache: NO_CACHE, offline: true}), new RegExp(`bad-${k}\\.json: ${message}.*; refused$`), message);
+    assert.equal(readFileSync(bad, 'utf8'), before, message);
+  }
+  assert.equal(readFileSync(good, 'utf8'), JSON.stringify(RECORD));
+  assert.equal(readFileSync(report, 'utf8'), 'the earlier report\n');
+  // The same value in both lists is no contradiction.
+  const both = put('both.json', {...RECORD, carried: [carriedPin]});
+  assert.equal((await runCrossVenue({out: both, published: both, report: null, cache: NO_CACHE, offline: true})).carried.length, 28);
+}));
+
+test('a run whose report cannot be rendered leaves the record and the report as they were', () => inScratch(async (dir, put) => {
+  // Diagnostics that hold the trades but nothing the report needs: the run gets as far as rendering, which throws.
+  const {trades, baseline} = committedJson('diagnostics.json');
+  const diagnostics = put('bare.json', {trades, baseline: {default: {confirmation: {perWindow: baseline.default.confirmation.perWindow}}}});
+  const out = put('out.json', RECORD), report = put('report.md', 'the earlier report\n'), before = readFileSync(out, 'utf8');
+  const options = {diagnostics, out, published: out, cache: NO_CACHE, offline: true};
+  await assert.rejects(runCrossVenue({...options, report}), TypeError);
+  assert.equal(readFileSync(out, 'utf8'), before);
+  assert.equal(readFileSync(report, 'utf8'), 'the earlier report\n');
+  // It was the rendering that failed: without a report the same run writes its record.
+  assert.equal((await runCrossVenue({...options, report: null})).status, 'not-cached');
+  assert.notEqual(readFileSync(out, 'utf8'), before);
+}));
+
+test('the comparison with PR #18\'s stress output is found from any current directory', () => inScratch(async dir => {
+  const diag = committedJson('diagnostics.json'), here = process.cwd();
+  process.chdir(dir);
+  try { assert.match(reportWith(diag, committedRecord), /was compared with this record, figure by figure/); } finally { process.chdir(here); }
+}));

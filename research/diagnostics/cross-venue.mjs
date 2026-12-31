@@ -13,12 +13,17 @@
 // the output (files[].sha256), and the committed research/results/cross-venue.json is the record a later run checks
 // against (--published): every file must hash to the value recorded there when one is recorded. An offline run
 // requires a recorded value for every file, so it checks the cache against what Binance published on the online run,
-// not only against the .CHECKSUM file cached beside it. A run that stops early (status 'not-cached' or 'unreachable')
-// writes its output over that record by default, so it keeps, in carried[], the recorded value of every file it did
-// not reach: the next run is held to them as well. Hard limits, with no override: a date is refused unless the
-// whole day lies inside the exploration range [2020-01-01, 2025-09-30), and no other host is contacted. Redirects are
-// refused (fetch with redirect: 'error'), so a reply from the archive host cannot send the request on to another
-// host. With --offline nothing is fetched at all; a needed file missing from the cache gives status 'not-cached'. If
+// not only against the .CHECKSUM file cached beside it. By default the output replaces that record. One rule covers
+// every run, complete or stopped early (status 'not-cached' or 'unreachable'), whatever --published names: no run
+// writes a record that has lost a recorded value of the record it replaces. The values of files the run did not read,
+// from the record at --out and from --published, go into carried[], and a later run is held to them as well. A run
+// stops with an error, and writes neither output, if --out and --published record different values for a file, if a
+// file it reads differs from the value recorded at --out, or if an entry of either record is malformed (readRecorded
+// below). The report is rendered before either output is written.
+// Hard limits, with no override: a date is refused unless the whole day lies inside the exploration range
+// [2020-01-01, 2025-09-30), and no other host is contacted. Redirects are refused (fetch with redirect: 'error'), so
+// a reply from the archive host cannot send the request on to another host. With --offline nothing is fetched at all;
+// a needed file missing from the cache gives status 'not-cached'. If
 // the host cannot be reached (a network failure or timeout, or an HTTP 5xx, three times), status is 'unreachable'.
 // Either way the output says so and the report's cross-venue section says the check did not run. The report is
 // written with the comparison with PR #18's stress output that research/diagnostics/run.mjs and render.mjs include
@@ -247,19 +252,39 @@ export function reportWith(diagnostics, result) {
   return renderDiagnostics(diagnostics, result, existsSync(stressPath) ? JSON.parse(readFileSync(stressPath, 'utf8')) : null);
 }
 
+// The published SHA-256 values a record holds, as a Map from "SYMBOL date": of the files its run verified (files[])
+// and of those it carried over unread (carried[]). Empty when no path is given or no file is there. An entry that
+// cannot be used is refused, not skipped: skipping it would leave its file unchecked without a word. That includes a
+// files[] entry not marked verified: true. No run writes one, so the record was edited or damaged, and nothing says
+// whether its value was ever checked.
+function readRecorded(path) {
+  const values = new Map();
+  if (!path || !existsSync(resolve(REPOSITORY, path))) return values;
+  const record = JSON.parse(readFileSync(resolve(REPOSITORY, path), 'utf8'));
+  if (!Array.isArray(record?.files) || !Array.isArray(record.carried ?? [])) throw new Error(`${path}: not a cross-venue record (files[] or carried[] is not a list); refused`);
+  for (const [list, entries] of [['files', record.files], ['carried', record.carried ?? []]]) entries.forEach((f, i) => {
+    const refuse = why => { throw new Error(`${path}: ${list}[${i}] (${f?.symbol} ${f?.date}): ${why}; refused`); };
+    try { archiveUrl(f?.symbol, f?.date); } catch (error) { refuse(error.message); }
+    if (typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.sha256)) refuse('sha256 is not 64 lower-case hexadecimal digits');
+    if (list === 'files' && f.verified !== true) refuse('not marked verified: true');
+    const key = `${f.symbol} ${f.date}`;
+    if (values.has(key) && values.get(key).sha256 !== f.sha256) refuse('the record holds another SHA-256 for the same file');
+    values.set(key, {symbol: f.symbol, date: f.date, sha256: f.sha256});
+  });
+  return values;
+}
+
+// store is the candle store check and reader. Like fetcher it is for the tests, which have no store: the command line
+// below builds its options from a fixed list of flags, and neither is among them.
 export async function runCrossVenue(options = {}) {
   const {diagnostics = DEFAULTS.diagnostics, data = DEFAULTS.data, cache = DEFAULTS.cache, out = DEFAULTS.out,
-    report = DEFAULTS.report, published = DEFAULTS.published, offline = false, log = () => {}, fetcher} = options;
+    report = DEFAULTS.report, published = DEFAULTS.published, offline = false, log = () => {}, fetcher,
+    store = {check: checkStore, load: loadSeries}} = options;
   const diag = JSON.parse(readFileSync(resolve(REPOSITORY, diagnostics), 'utf8'));
-  // The published SHA-256 values the committed record keeps, read before anything is written: of the files its run
-  // verified (files[]) and of the files an earlier record held and its run did not reach (carried[]).
-  const recorded = new Map();
-  if (published && existsSync(resolve(REPOSITORY, published))) {
-    const earlier = JSON.parse(readFileSync(resolve(REPOSITORY, published), 'utf8'));
-    for (const f of [...(earlier.carried ?? []), ...(earlier.files ?? []).filter(x => x.verified === true)])
-      if (typeof f.symbol === 'string' && typeof f.date === 'string' && /^[0-9a-f]{64}$/.test(f.sha256))
-        recorded.set(`${f.symbol} ${f.date}`, {symbol: f.symbol, date: f.date, sha256: f.sha256});
-  }
+  // Read before anything is fetched or written: the values this run checks against, and those of the record it replaces.
+  const recorded = readRecorded(published), replaced = readRecorded(out);
+  for (const [key, {sha256: value}] of replaced) if (recorded.has(key) && recorded.get(key).sha256 !== value)
+    throw new Error(`${key}: ${out} records SHA-256 ${value} and ${published} records ${recorded.get(key).sha256}; refused`);
   const trades = diag.trades.list.confirmation;
   const windows = diag.baseline.default.confirmation.perWindow.map(w => w.index);
   const coinbaseR = diag.baseline.default.confirmation.perWindow.map(w => w.r ?? NaN);
@@ -282,6 +307,9 @@ export async function runCrossVenue(options = {}) {
   for (const n of needed) {
     try {
       const got = await archive(n.symbol, n.date, resolve(REPOSITORY, cache), offline, fetcher, recorded.get(`${n.symbol} ${n.date}`)?.sha256);
+      const held = replaced.get(`${n.symbol} ${n.date}`)?.sha256;
+      if (held !== undefined && held !== got.file.sha256)
+        throw new Error(`${n.symbol} ${n.date}: SHA-256 ${got.file.sha256} differs from ${held}, recorded in ${out}, which this run would replace; refused`);
       files.push(got.file);
       for (const [time, close] of got.closes) closes[n.asset].set(time, close);
       log(`${n.symbol} ${n.date}: verified (${got.fetched ? 'fetched' : 'cache'})`);
@@ -292,25 +320,23 @@ export async function runCrossVenue(options = {}) {
       break;
     }
   }
+  // Every recorded value of a file this run did not read. They are not called verified: this run did not check them.
+  const read = new Set(files.map(f => `${f.symbol} ${f.date}`));
+  const carried = [...new Map([...recorded, ...replaced])].filter(([key]) => !read.has(key)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
+  const kept = carried.length ? {carried, carriedNote: 'carried[].sha256 is the published SHA-256 an earlier record ' +
+    'kept for a file this run did not read. This run did not check it; a later run checks that file against it.'} : {};
   let result;
   if (status !== 'ran') {
-    // The run stopped early. Its output replaces the record it read by default (out is published), so it carries
-    // every recorded value of a file it did not reach. They are not called verified: this run did not read those
-    // files. A run that completes verifies every file it needs and carries nothing.
-    const reached = new Set(files.map(f => `${f.symbol} ${f.date}`));
-    const carried = [...recorded].filter(([key]) => !reached.has(key)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, pin]) => pin);
-    result = {...base, status, reason, files, ...(carried.length ? {carried, carriedNote: 'carried[].sha256 is the ' +
-      'published SHA-256 an earlier record kept for a file this run did not reach. This run did not check it; a later ' +
-      'run checks that file against it.'} : {})};
+    result = {...base, status, reason, files, ...kept};
   } else {
     const venue = (asset, time) => closes[asset].get(time);
     const priced = repriceAtVenue({trades, windows, coinbaseR, venue});
     // How far Coinbase traded from Binance over each whole day fetched: the largest gap, minute by minute, against
     // the store's Coinbase closes (read-only; the store must be the complete exchange store, as in run.mjs).
-    checkStore(data);
+    store.check(data);
     const days = [];
     for (const asset of ASSETS) {
-      const series = loadSeries(data, asset);
+      const series = store.load(data, asset);
       for (const n of needed.filter(x => x.asset === asset)) {
         const start = assertDateAllowed(n.date) + MINUTE, end = start + DAY;
         let largest = 0, at = null, compared = 0;
@@ -330,15 +356,14 @@ export async function runCrossVenue(options = {}) {
       largestPremiumPct: days.find(y => y.date === x.date && y.asset === x.asset).largestPremiumPct})),
       trades: premium.reduce((s, x) => s + x.trades, 0), coinbasePct: premium.reduce((s, x) => s + x.coinbasePct, 0),
       venuePct: premium.reduce((s, x) => s + x.venuePct, 0)};
-    result = {...base, status, files, ...priced, days, premiumDays};
+    result = {...base, status, files, ...kept, ...priced, days, premiumDays};
   }
   const json = JSON.stringify(result, (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? null : value), 1) + '\n';
   const parsed = JSON.parse(json);
+  if (report && !crossVenueMatches(diag, parsed)) throw new Error('The cross-venue result does not match the diagnostics trade set');
+  const markdown = report ? reportWith(diag, parsed) : null;   // rendered before either file is written, as run.mjs does
   if (out) writeFileSync(resolve(REPOSITORY, out), json);
-  if (report) {
-    if (!crossVenueMatches(diag, parsed)) throw new Error('The cross-venue result does not match the diagnostics trade set');
-    writeFileSync(resolve(REPOSITORY, report), reportWith(diag, parsed));
-  }
+  if (report) writeFileSync(resolve(REPOSITORY, report), markdown);
   return parsed;
 }
 
