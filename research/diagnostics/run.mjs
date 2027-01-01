@@ -19,9 +19,9 @@
 // diagnostics.json and renders DIAGNOSTICS.md (research/diagnostics/render.mjs); a cross-venue result
 // (research/diagnostics/cross-venue.mjs) is included when one exists for the same trade set, and the comparison with
 // PR #18's stress output (research/diagnostics/stress-crosscheck.mjs) when it still matches the new numbers.
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {MINUTE, ASSETS, protocolWindows, prepareWindow, assertSeries} from '../windows.mjs';
 import {simulate} from '../fastsim.mjs';
 import {confirmationP, mean} from '../stats.mjs';
@@ -442,7 +442,13 @@ function parseArgs(argv) {
   return options;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+if (invoked) {
   const options = parseArgs(process.argv.slice(2));
   const done = await runDiagnostics({...options, log: line => console.log(line)});
   console.log(`wrote ${options.out ?? DEFAULTS.out} and ${options.report ?? DEFAULTS.report}` +

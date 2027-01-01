@@ -961,3 +961,28 @@ test('speed: well under 3 ms per setting-window without detail on a 14-day windo
   t.diagnostic(`${settings.length} settings on ${prepared.shared} frames: ${each.toFixed(3)} ms per setting-window`);
   assert.ok(each < 3, `${each} ms per setting-window`);
 });
+
+// A window that starts far into a long market. No other engine run of the default suite reaches row 2**16 of a
+// series (the longest series any of them reads has 57,214 rows), while the study's store holds about three million
+// rows per asset. Until 2026-12-31 tests of the 14-window held-out code went this far; they were removed with that
+// code. This window starts past row 2**17, which is enough to notice a 16-bit index. Nothing between there and
+// three million rows is compared by default: the full-size dry run of research/study.test.mjs is, but only when
+// asked for.
+test('a window more than 131,072 rows into a long market: the simulator and the engines still agree', () => {
+  const start = Date.UTC(2021, 5, 1), gaps = {missing: 0.004, gapRate: 0.0004, longGapRate: 0.00001};
+  const market = syntheticMarket({seed: 606, start: start - 95 * DAY, minutes: 98 * 1440, BTC: gaps, LINK: gaps});
+  const prepared = prepareWindow(market, {start, end: start + 2 * DAY - MINUTE});
+  assert.equal(prepared.valid, true);
+  assert.ok(prepared.index.BTC[0] > 131072 && prepared.index.LINK[0] > 131072, 'the window starts past row 2**17 of both series');
+  const costs = {feeBps: 2, slippageBps: 2, halfSpreadBps: 3}, base = {horizonMs: 5 * MINUTE, bufferBps: 5, stopLossBps: 0};
+  // One setting of each family, and one that holds through with a stop close enough to be hit.
+  const settings = {P: {...base, lookback: 10}, R: {...base, lookback: 10, reversal: true}, X: {...base, lookback: 10, btcLed: true},
+    L: {horizonMs: 15 * MINUTE, spanMs: 30 * MINUTE, bufferBps: 0, stopLossBps: 0},
+    'P held through, with a stop': {...base, lookback: 10, stopLossBps: 20, holdThrough: true}};
+  for (const [name, setting] of Object.entries(settings)) {
+    const fast = simulate(market, prepared, setting, costs, {detail: true}), expected = judge(market, prepared, setting, costs);
+    assert.ok(expected.valid && expected.fills > 50, `${name}: the run trades (${expected.fills} fills)`);
+    if (setting.stopLossBps) assert.ok(expected.stops > 0, `${name}: a stop is hit`);
+    agree(fast, expected, `far window, ${name}`);
+  }
+});

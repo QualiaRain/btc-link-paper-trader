@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 // Prices and fees in the export are in ten-thousandths of a dollar.
 const UNITS_PER_DOLLAR = 10_000;
@@ -79,6 +80,10 @@ function summarize(rows) {
     pendingSimulatedTrades: pendingTrades,
     winningTrades: wins,
     losingTrades: settledTrades - wins,
+    // The share of the settled trades that won, beside the share that had to win to pay for what they cost. A win
+    // pays one dollar, so realized net = (tradeWinRate - breakEvenWinRate) * settledSimulatedTrades.
+    tradeWinRate: settledTrades ? wins / settledTrades : null,
+    breakEvenWinRate: settledTrades ? (entry + fees) / (UNITS_PER_DOLLAR * settledTrades) : null,
     entryCostUsd: entry / UNITS_PER_DOLLAR,
     feeUsd: fees / UNITS_PER_DOLLAR,
     payoutUsd: payout / UNITS_PER_DOLLAR,
@@ -115,11 +120,20 @@ export function contractScorecard(snapshot) {
 
 async function main() {
   if (process.argv.length !== 3) throw new Error('Usage: node research/contract-scorecard.mjs <snapshot.json>');
-  const snapshot = JSON.parse(await readFile(process.argv[2], 'utf8'));
+  const text = await readFile(process.argv[2], 'utf8');
+  let snapshot;
+  // Node's own message for invalid JSON quotes the text around the error, and that text is a private snapshot.
+  try { snapshot = JSON.parse(text); } catch { throw new Error('The snapshot is not valid JSON'); }
   process.stdout.write(JSON.stringify(contractScorecard(snapshot), null, 2) + '\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+if (invoked) {
   main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

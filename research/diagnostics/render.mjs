@@ -10,8 +10,8 @@
 // Wording rules: diagnostics on data already seen, not evidence of skill, cannot change the label; every section
 // carries an evidence grade (Measured, Inferred, Self-reported); the label is printed only with its buy-and-hold
 // reading beside it. Simulated cash only. Nothing here trades, fetches or reads market data.
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {existsSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {stressCheckMatches} from './stress-crosscheck.mjs';
 
@@ -485,7 +485,13 @@ export function renderCommitted() {
   return renderDiagnostics(diag, cross, stress);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+if (invoked) {
   writeFileSync(join(REPOSITORY, 'research/DIAGNOSTICS.md'), renderCommitted());
   console.log('wrote research/DIAGNOSTICS.md');
 }

@@ -12,9 +12,9 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 
 | File | What it is |
 |---|---|
-| [`PROTOCOL.md`](PROTOCOL.md) | The rules, fixed before any data: which candles, which 13,200 settings, how a setting is chosen on 2020 to 2023 and checked once on 2023 to 2025, and what a result would and would not establish. Amended three times, each time before any data; every change is listed with its reason at the end |
+| [`PROTOCOL.md`](PROTOCOL.md) | The rules, fixed before any data: which candles, which 13,200 settings, how a setting is chosen on 2020 to 2023 and checked once on 2023 to 2025, and what a result would and would not establish. Amended three times, each time before any data; every change is listed with its reason at the end. Its text calls the evaluation contract of PR 9 an open draft; that pull request closed without merging on 2026-12-09. The protocol is left as written, because the study record names it by its hash |
 | `fetch-candles.mjs`, `dataset.mjs` | Downloads Coinbase one-minute candles for BTC-USD and LINK-USD into `.research-data/` (ignored by git), keeping a receipt for every response. Refuses anything from `2025-09-30T00:00Z` on, with no override: that range is reserved for a held-out test |
-| `fastsim.mjs`, `engine-run.mjs`, `holdthrough-oracle.mjs` | A fast simulator for the search, and the runners that replay every nominee through the app's own `engine.js` |
+| `windows.mjs`, `fastsim.mjs`, `engine-run.mjs`, `holdthrough-oracle.mjs` | The protocol's windows and their preparation, a fast simulator for the search, and the runners that replay every nominee through the app's own `engine.js` |
 | `stats.mjs`, `calibration.mjs`, `calibration.json` | The protocol's statistics, and the measurement of how often each test passes when there is nothing to find (the tables in the protocol are written from `calibration.json`) |
 | `study.mjs`, `study-worker.mjs`, `settings.mjs`, `report.mjs` | The study command. It writes `research/RESULTS.md` and `research/results/exploration.json` |
 | `sample-cost-hurdle.mjs` | A descriptive look at the bundled sample only (below) |
@@ -23,7 +23,8 @@ Simulated cash only. Nothing here places, models or prepares a real order.
 | [`DIAGNOSTICS.md`](DIAGNOSTICS.md), `results/diagnostics.json`, `results/cross-venue.json`, `results/stress-crosscheck.json` | Diagnostics of `R-h5-l10-b160-s0` on the exploration windows, made after the study and before the held-out test was stopped: delay, spreads, fees, decision-grid phase, concentration, and the same trades at Binance closes. Data already seen: not evidence of skill, and no change to the record's label |
 | `diagnostics/` | The scripts that make them. `run.mjs` needs the complete candle store and never fetches. `cross-venue.mjs` fetches Binance daily files for the trade dates only, none from 2025-09-30 on. `stress-crosscheck.mjs` compares the record with the output of PR #18, which was closed without merging. `render.mjs` writes the report from the records |
 | `zero-volume-rows.mjs` | Counts the store's zero-volume rows, read-only; its output is `results/zero-volume-rows.json` (below) |
-| `*.test.mjs`, `diagnostics/*.test.mjs` | The harness's own tests: `npm run test:research` |
+| `contract-scorecard.mjs` | Not part of this study: an offline scorecard for forecasts on one-dollar binary contracts, described in the [root README](../README.md#binary-contract-forecast-research-offline). It reads one local file and fetches nothing |
+| `*.test.mjs`, `diagnostics/*.test.mjs`, `synthetic.mjs` | The harness's own tests, and the scorecard's: `npm run test:research`. `synthetic.mjs` makes the test markets |
 
 ## Run it
 
@@ -126,10 +127,11 @@ larger than that before any direction call can pay.
 
 - In this sample, at the default seven-minute horizon and at every horizon up to an hour for BTC, the typical
   move is smaller than the cost of trading it. No accuracy makes that pay.
-- Only the slow horizons leave any room, and the sample holds four and one of those: it says almost nothing
-  about them. That is the gap the study is built to fill.
-- Grade: **Self-reported** (one agent's run of the script on the bundled sample; the break-even column is a
-  yardstick that assumes right and wrong calls move the same distance). 30 hours is one short stretch of one
+- For BTC, only the two slowest horizons leave any room, and the sample holds four and one of those: it says
+  almost nothing about them. For LINK the 15 and 60 minute horizons also leave room on paper, at 91.9% and 68.8%
+  accuracy. That is the gap the study is built to fill.
+- Grade: **Measured** (the script was rerun on the bundled sample on 2026-12-31 and gave every cell of this
+  table; the break-even column is a yardstick that assumes right and wrong calls move the same distance). 30 hours is one short stretch of one
   month.
 
 ## How this was checked

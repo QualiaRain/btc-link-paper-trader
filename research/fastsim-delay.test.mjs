@@ -121,3 +121,27 @@ test('one-minute delay: BTC and LINK bought at one decision share one budget siz
   assert.equal(result.exposure.BTC, 4 / 16);
   assert.equal(result.exposure.LINK, 4 / 16);
 });
+
+// Added on 2026-12-31. The five cases above keep the price flat from each fill frame on, so a delay of two minutes
+// would give the same five answers. Here the frame after each fill frame has another price, and only a delay of
+// exactly one frame fits.
+test('one-minute delay: the fill is at the very next frame, not one later', () => {
+  // The decisions of the first case: 10 and 15 buy, 20 does not. The fills are at frames 11, 16 and 21.
+  const prices = {10: 18, 11: 18.5, 12: 18.6, 13: 18.6, 14: 18.6, 15: 17, 16: 17.4, 17: 17.5, 18: 17.5, 19: 17.5, 20: 17.5, 21: 19};
+  const {market, prepared} = delayMarket({last: 30, link: j => prices[j] ?? (j < 10 ? 20 : 19.2)});
+  const delayed = simulate(market, prepared, SETTING, COSTS, {delayed: true});
+  // By hand: buy 500 at frame 11 (18.5); at frame 16 sell (17.4) and buy half the cash then held (17.4); at frame 21
+  // sell (19).
+  const account = {cash: 1000, qty: 0};
+  buyAt(account, 18.5, account.cash * 0.5);
+  sellAt(account, 17.4); buyAt(account, 17.4, account.cash * 0.5);
+  sellAt(account, 19);
+  assert.equal(delayed.fills, 4);
+  assert.ok(Math.abs(delayed.finalValue - account.cash) <= 1e-9 * account.cash, `${delayed.finalValue} against ${account.cash}`);
+  // One frame later still (18.6, 17.5 and 19.2), the answer would differ.
+  const late = {cash: 1000, qty: 0};
+  buyAt(late, 18.6, late.cash * 0.5);
+  sellAt(late, 17.5); buyAt(late, 17.5, late.cash * 0.5);
+  sellAt(late, 19.2);
+  assert.ok(Math.abs(delayed.finalValue - late.cash) > 1e-6);
+});

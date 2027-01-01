@@ -39,9 +39,9 @@
 // the repricing uses each trade's price ratio, in which the USDT/USD level cancels.
 // Simulated cash only; this changes no record and no label.
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {inflateRawSync, crc32} from 'node:zlib';
 import {MINUTE, DAY, ASSETS, lowerBound} from '../windows.mjs';
 import {confirmationP} from '../stats.mjs';
@@ -371,7 +371,13 @@ export async function runCrossVenue(options = {}) {
   return parsed;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
+if (invoked) {
   const argv = process.argv.slice(2), options = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--offline') { options.offline = true; continue; }

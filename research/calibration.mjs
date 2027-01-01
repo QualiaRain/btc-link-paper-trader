@@ -151,7 +151,7 @@
 // only because research/stats.test.mjs still tests it. It writes nothing and the command line no longer runs it.
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {availableParallelism} from 'node:os';
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {searchAdjustedP, confirmationP, buyAndHoldReading, tTestGreaterP, mulberry32} from './stats.mjs';
 
@@ -948,9 +948,15 @@ export function parseArguments(argv) {
   return {mode, threads: given.threads, measurement: {nominees: given.nominees ?? base.nominees, search}};
 }
 
+// Run as a command? Compared by real path on both sides: reached through a symbolic link, the command would
+// otherwise not recognise itself, do nothing and exit 0.
+const invoked = (() => {
+  try { return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); }
+  catch { return false; }
+})();
 if (!isMainThread && workerData?.calibrationWorker) {
   parentPort.on('message', task => parentPort.postMessage(task.part ? runPart(task) : runTask(task)));
-} else if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
+} else if (isMainThread && invoked) {
   try {
     const {mode, threads, measurement} = parseArguments(process.argv.slice(2));
     if (mode === 'rewrite') {

@@ -9,7 +9,7 @@
 // after those changes: that needs the candle store, which is not in the repository, and a fresh download has another
 // manifest SHA-256 than the one research/results/stress-crosscheck.json compares. When a record is made again, its
 // entries here go; the test fails for a listed file whose SHA-256 is the recorded one again. The recorded versions
-// are in git history: research/fastsim.mjs at commit f4fc1cd, the other three listed files at 5980b3c.
+// are in git history: research/fastsim.mjs at commit f4fc1cd, the other listed files at 5980b3c.
 //
 // Reads files only; no market data.
 import test from 'node:test';
@@ -31,12 +31,22 @@ export const CHANGED_SINCE = Object.freeze({
   'research/diagnostics/variant-sim.mjs': {sha256: 'f8e9469d32278c5e5701681ecaddd254100aea044b227978e609ed9550a849ef',
     why: 'How an open position is marked when detail is asked for with a half-spread variant, and comments. ' +
       'research/diagnostics/run.mjs never asks for detail, and only mark() reads the new value.'},
-  'research/diagnostics/render.mjs': {sha256: '7bcdeaa1e823c2c4f3bc9614011804e5019695d15ff86dd9af791b7a6d1cfc06',
+  'research/diagnostics/render.mjs': {sha256: 'd707842069fbc8195aa6d2b77afdd6d377f83d1bf6d3c991eaae7cbccd337d7a',
     why: 'Wording of the report, and no verdict on the venues when a Binance price is missing. It reads the records ' +
-      'and computes none of their numbers.'},
-  'research/diagnostics/cross-venue.mjs': {sha256: '31a3115d025d72dd4c32033f45e4874a0345dbf06882b85c768fc2109e2a7c58',
+      'and computes none of their numbers.' +
+      ' Since then the file also resolves symbolic links before it decides that it was run as a command ' +
+      '(research/commands.test.mjs); nothing that computes a number changed.'},
+  'research/diagnostics/cross-venue.mjs': {sha256: '80de29099f4f78e829b94108649cefa361c0b5f1f6da742c740c9917720499cd',
     why: 'The report a run writes, and what a run keeps, checks and refuses of the SHA-256 values an earlier record ' +
-      'holds. The recorded run completed, and the repricing that makes its numbers is unchanged.'},
+      'holds. The recorded run completed, and the repricing that makes its numbers is unchanged.' +
+      ' Since then the file also resolves symbolic links before it decides that it was run as a command ' +
+      '(research/commands.test.mjs); nothing that computes a number changed.'},
+  'research/diagnostics/run.mjs': {sha256: '1d9d3756c75875ba36b1026dee73c2fe154c6356105d685445dff65d502fe3cf',
+    why: 'Only how the file decides that it was run as a command: it resolves symbolic links first, so that a ' +
+      'checkout reached through a link still runs (research/commands.test.mjs). Nothing that computes a number changed.'},
+  'research/diagnostics/stress-crosscheck.mjs': {sha256: '9be138d974f21894135c2572200769dba241f378484cf7e25d52010e963feaed',
+    why: 'Only how the file decides that it was run as a command: it resolves symbolic links first, so that a ' +
+      'checkout reached through a link still runs (research/commands.test.mjs). Nothing that computes a number changed.'},
 });
 
 test('the records name the files in the tree, except the listed files changed since they were made', () => {

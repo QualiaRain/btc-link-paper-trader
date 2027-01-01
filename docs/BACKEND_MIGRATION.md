@@ -2,7 +2,7 @@
 
 The app is moving from a browser-only JavaScript program to a **Python backend that owns replay, forecasting and
 accounting behind a versioned HTTP API**, with a **TypeScript frontend that only calls that API**. **The existing GitHub
-Pages app (`index.html`, `app.js`, `engine.js`, …) is unchanged and keeps working**; nothing here is deployed or linked
+Pages app (`index.html`, `app.js`, `engine.js`, …) is not replaced and keeps working**; nothing here is deployed or linked
 from it, and the JavaScript modules remain the reference the Python port is tested against.
 
 Simulated cash only. No real orders, exchange credentials, wallets, telemetry or paid services. Minute candles cannot
