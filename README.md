@@ -18,7 +18,7 @@ Settings freeze when the run starts. To change them, save the current run and st
 
 - **Included sample:** try the bundled real Coinbase minute closes immediately. The first configured lookback intervals provide warmup; scored results begin afterward.
 - **UTC date range:** fetch up to 31 days of completed Coinbase minute candles. Inputs are UTC minute-close boundaries. Both BTC and LINK must contain the exact start and end; otherwise the fetch fails without creating a run. Warmup comes before the scored start and does not earn returns or enter accuracy totals. Progress and cancellation are available during retrieval.
-- **Live paper account:** poll public Coinbase bid/ask snapshots every ten seconds while this tab is visible. Live duration is configurable, defaulting to 48 hours.
+- **Live paper account:** poll public Coinbase bid/ask snapshots every ten seconds while this tab is visible. Live duration is configurable, defaulting to 48 hours. Each read also fetches the last 300 finished minutes; a minute counts as finished one second after it ends. If the newest one is more than two minutes old at a decision, the trend rule skips that asset until the next decision and the ledger says so; settlement, stops, limits and the session end go on. A read is refused when the last trade is more than 5 seconds in the future or more than 2 minutes old, so live mode waits if your computer's clock is wrong or a market is quiet. If your computer's clock runs more than a second fast, the app can ask for a minute that has not ended yet and use its unfinished price.
 
 Replay can play slowly, advance to the next decision, or finish in responsive batches. It closes positions with modeled exit costs on the exact final historical frame. Historical duration is the selected scored end minus start; live duration does not shorten a replay. Reload restores the latest saved current snapshot **paused**. Hidden tabs pause active runs. No off-tab or gap trades are invented.
 
@@ -36,7 +36,7 @@ The comparison account invests half the initial balance in BTC and half in LINK 
 
 ## Saved history and exports
 
-Snapshots save on start, pause, completion, manual orders, archive and export; live runs also periodically save while active. Each run has a stable ID. Saving another snapshot updates that run rather than adding a duplicate. **History** lists full or partial status, frozen settings, account value, return, benchmark, drawdown and manual changes.
+Snapshots save on start, pause, completion, manual orders, archive and export; live runs also save whenever a quote adds ledger entries, and periodically while active. Each run has a stable ID. Saving another snapshot updates that run rather than adding a duplicate. A tab that changed nothing since its last save writes nothing. A run that was changed in another tab is not overwritten: the older tab stops, the newer copy is in History, and you can export the older one. Reloading the older tab opens the newer copy, unless the other tab has already left that run. Starting another run from that tab keeps both copies. **History** lists full or partial status, frozen settings, account value, return, benchmark, drawdown and manual changes.
 
 Open a saved run as a **read-only snapshot**, copy its settings to a separate new run, download its settings or full evidence, or export all saved runs. The current-session pointer is small; full records use IndexedDB. Storage failures are shown explicitly and do not discard the current account. Use Export run to keep a separate copy if browser storage is unavailable or full. Browsers can evict site data, so local storage is not a backup.
 
@@ -53,7 +53,7 @@ Importing or viewing a historical record as a read-only snapshot does not backfi
 Public endpoints:
 
 - [Coinbase Exchange ticker](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker): bid/ask, last-trade price and exchange last-trade timestamp.
-- [Coinbase Exchange candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles): completed one-minute candles.
+- [Coinbase Exchange candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles): one-minute candles. Minutes without a trade are left out. Live mode asks for a start and an end that stop at the last finished minute, and adds `client=paper-trail` to the address. Coinbase's servers repeat one answer per address for up to five minutes, to everybody, and other programs ask for the same start and end while that minute is still running. Without the label, live mode gets their old copy, with the newest minute missing or unfinished. The label names the app and says nothing about you.
 
 Local HTTP receipt time is quote availability time. The exchange ticker timestamp belongs to the last trade, not a separately timestamped bid/ask update. Forecasts score against the first qualifying later midpoint with a fixed **30-second maximum observation lateness**; missed targets expire and are excluded from accuracy. Errors are reported per asset. Longer horizons extrapolate a short recent trend and provide no new calibration evidence.
 
@@ -61,7 +61,7 @@ Public snapshots do not establish executable orders. Latency, queue position, ma
 
 ## Python backend and TypeScript client (runs locally)
 
-The same app also exists as a Python backend (replay, forecasts, accounting and the report card behind a versioned `/v1` API) and a TypeScript frontend that calls it. It lives in `backend/`, `web/`, `contract/` and `parity/`, with deterministic parity tests against the JavaScript engine. The Pages app above is not replaced: it still runs on the JavaScript engine. GitHub Pages cannot host Python, and this version is **local only by design**: it has no login or rate limits, so it listens on 127.0.0.1 and should not be exposed.
+The same app also exists as a Python backend (replay, forecasts, accounting and the report card behind a versioned `/v1` API) and a TypeScript frontend that calls it. It lives in `backend/`, `web/`, `contract/` and `parity/`, with deterministic parity tests against the JavaScript engine. The Pages app above is not replaced: it still runs on the JavaScript engine. The Python version keeps sessions in server memory until you save or export them; a live session is also saved once when it completes. GitHub Pages cannot host Python, and this version is **local only by design**: it has no login or rate limits, so it listens on 127.0.0.1 and should not be exposed.
 
 With Python 3.11+ and Node.js 22+:
 

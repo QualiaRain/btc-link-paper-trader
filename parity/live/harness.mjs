@@ -2,8 +2,10 @@
 // session flow of app.js (start('live') -> trimLive -> ingest, liveTick, order live branch) through engine.js.
 // The Python service must reproduce these outputs. No network is ever used.
 //
-// A "world" is {series, ticker, routes?}: the candle endpoint returns series[asset], the ticker endpoint
-// ticker[asset]; `routes` overrides any path with {status, json|text}.
+// A "world" is {series, ticker, routes?, verbatim?, receivedAt?}: the candle endpoint returns the rows of series[asset]
+// whose bucket lies between the start and end asked for, as the real one does, or the whole series if `verbatim` is set
+// (for malformed rows); the ticker endpoint returns ticker[asset]. `routes` overrides any path (without its query) with
+// {status, json|text}. If `receivedAt` is set the clock jumps to it once the first request has been sent.
 import {createAccount, ingest, manualTrade, getSummary} from '../../engine.js';
 import {normalizeSettings} from '../../configuration.js';
 import {fetchLiveMarket} from '../../market.js';
@@ -15,11 +17,14 @@ const ASSETS = ['BTC', 'LINK'];
 const sha = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
   .map(v => v.toString(16).padStart(2, '0')).join('');
 
-function route(world, path) {
-  const override = world.routes?.[path];
+function route(world, target) {
+  const {pathname: path, searchParams: query} = new URL(BASE + target), override = world.routes?.[path];
   if (override) return override;
   for (const asset of ASSETS) {
-    if (path === `/products/${asset}-USD/candles?granularity=60`) return {status: 200, json: world.series[asset]};
+    if (path === `/products/${asset}-USD/candles`) {
+      const start = Date.parse(query.get('start')), end = Date.parse(query.get('end'));
+      return {status: 200, json: world.verbatim ? world.series[asset] : world.series[asset].filter(row => row[0] * 1000 >= start && row[0] * 1000 <= end)};
+    }
     if (path === `/products/${asset}-USD/ticker`) return {status: 200, json: world.ticker[asset]};
   }
   return {status: 404, json: {message: 'NotFound'}};
@@ -27,13 +32,15 @@ function route(world, path) {
 
 async function live(world, now, horizonMs) {
   const originalFetch = globalThis.fetch, originalNow = Date.now;
+  let clock = now;
   globalThis.fetch = async url => {
+    clock = world.receivedAt ?? clock;
     const r = route(world, String(url).slice(BASE.length));
     const status = r.status ?? 200;
     return {ok: status >= 200 && status < 300, status,
       json: async () => r.text !== undefined ? JSON.parse(r.text) : structuredClone(r.json)};
   };
-  Date.now = () => now;
+  Date.now = () => clock;
   try { return await fetchLiveMarket(horizonMs); } finally { globalThis.fetch = originalFetch; Date.now = originalNow; }
 }
 

@@ -2,7 +2,9 @@
 // races between history actions and a running step: real Chromium, real API, JS oracle.
 import {after, before, describe, it, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import type {Browser, Page} from 'playwright-core';
 import {PaperTrailClient, type RunRecord} from '../src/client.ts';
 import {createOracle, assertParity, observe, type Oracle} from './oracle.ts';
@@ -80,7 +82,8 @@ describe('history, snapshots and reload (real Chromium, real API, JS oracle)', (
     await page.locator('#snapshot-banner').waitFor({state: 'visible'});
     assert.equal(await visible(page, '#run-view'), true);
     assert.match(await page.locator('#snapshot-text').innerText(), /^Read-only snapshot of “history source” \(run /);
-    assert.equal(await page.locator('#snapshot-close').innerText(), 'Back to live session');
+    assert.equal(await page.locator('#snapshot-close').innerText(), 'Back to your session');
+    assert.match(await page.locator('#s-background').innerText(), /^Your session is paused in the background/);
     for (const id of ['s-next-frame', 's-next-decision', 's-play', 's-finish', 's-save', 's-export', 's-buy-BTC', 's-sell-BTC', 's-archive'])
       assert.equal(await page.locator(`#${id}`).isVisible() && await page.locator(`#${id}`).isEnabled(), false, `${id} is not usable on a snapshot`);
     assert.equal(await page.locator('#s-state').isHidden(), true);
@@ -196,7 +199,8 @@ describe('history, snapshots and reload (real Chromium, real API, JS oracle)', (
     assert.equal(after.playing, false);
     assert.equal(after.cursor, before.cursor);
     assert.equal(await visible(page, '#run-view'), true);
-    assert.match(after.notice, /^Reattached to your live session \(paused, version \d+\)/);
+    assert.match(after.notice, /^Reattached to your session \(paused, version \d+\)/);
+    assert.ok(after.activity.some(line => /Reattached to the session \(paused/.test(line)), after.activity.join('\n'));
     await assertMatchesOracle(page, client, oracle, 'reattached');
     await assertRunPanels(page, truth(oracle), 'reattached panels');
     await step(page, oracle, '#s-next-frame', '/advance', {kind: 'frames', count: 1}); // the restored version is accepted by the server
@@ -210,7 +214,7 @@ describe('history, snapshots and reload (real Chromium, real API, JS oracle)', (
     await page.locator('#snapshot-banner').waitFor({state: 'visible'});
     const view = await read(page);
     assert.equal(view.panel, 'none');
-    assert.match(view.notice, /^Your live session was closed\. Showing its last saved snapshot, read-only\./);
+    assert.match(view.notice, /^Your session was closed\. Showing its last saved snapshot, read-only\./);
     assert.equal(await visible(page, '#run-view'), true);
     await assertRunPanels(page, truth(oracle), 'snapshot after the session closed');
 
@@ -297,4 +301,24 @@ describe('history, snapshots and reload (real Chromium, real API, JS oracle)', (
     assert.equal(await page.inputValue('#horizonMs'), '300000');
     assert.equal(await visible(page, '#config-view'), true);
   }));
+
+  it('imports a run file as large as a 48-hour live run, and still refuses one over 200 MB', async t => {
+    if (!browser) { t.skip(`no Chromium available: ${problem}`); return; }
+    const {page, seen} = await openPage(browser, api);
+    const dir = mkdtempSync(join(tmpdir(), 'paper-trail-import-')), file = join(dir, 'run.json');
+    try {
+      await page.click('#view-history');
+      writeFileSync(file, JSON.stringify(COMPLETED).padEnd(68_000_000)); // trailing spaces: the size is what is under test
+      await page.setInputFiles('#run-file', file);
+      await page.waitForFunction(() => /^Saved run passed|too large/.test(document.getElementById('notice')!.textContent!), undefined, {timeout: 60_000});
+      assert.match(await notice(page), /^Saved run passed integrity checks/);
+      const imports = () => seen.order.filter(line => line === 'POST /v1/runs/import').length;
+      assert.equal(imports(), 1);
+      truncateSync(file, 200_000_001);
+      await page.setInputFiles('#run-file', file);
+      await page.waitForFunction(() => document.getElementById('notice')!.textContent!.includes('too large'));
+      assert.equal(await notice(page), 'Run file is too large to import.');
+      assert.equal(imports(), 1, 'nothing was sent');
+    } finally { await page.close(); rmSync(dir, {recursive: true, force: true}); }
+  });
 });

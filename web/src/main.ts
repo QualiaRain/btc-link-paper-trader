@@ -173,7 +173,7 @@ async function main(): Promise<void> {
     const input = event.target as HTMLInputElement, file = input.files?.[0];
     if (!file) return;
     try {
-      if (file.size > 50_000_000) throw new Error('Run file is too large to import.');
+      if (file.size > 200_000_000) throw new Error('Run file is too large to import.');
       showResult(await client.importRun(JSON.parse(await file.text()) as object));
       await refreshHistory();
       notify('Saved run passed integrity checks (hashes and summary) and was added to history. These checks detect corruption, not tampering.');
@@ -206,11 +206,11 @@ async function restore(): Promise<void> {
       if (outcome === 'attached') {
         showView('run');
         const s = sessions.session!;
-        sessions.notify(`Reattached to your live session (paused, version ${s.version}). Nothing advanced while the page was closed.`);
+        sessions.notify(`Reattached to your ${s.kind === 'live' ? 'live ' : ''}session (paused, version ${s.version}). Nothing advanced while the page was closed.`);
         return;
       }
       const why = outcome === 'closed' ? 'was closed' : 'no longer exists';
-      if (await snapshots.open(saved.runId, `Your live session ${why}. Showing its last saved snapshot, read-only.`)) return;
+      if (await snapshots.open(saved.runId, `Your session ${why}. Showing its last saved snapshot, read-only.`)) return;
     } else if (saved.readOnly) {
       if (await snapshots.open(saved.runId, 'Reopened your last read-only snapshot.')) return;
     }

@@ -3,10 +3,10 @@
 //  * every response's version is tracked and sent back as `expectedVersion`;
 //  * an operation is tied to the session generation it started in, so a late response can never
 //    update a newer (or closed) session;
-//  * manual orders and stepping happen only while paused, idle and outside an exclusive transition
-//    (history actions, archiving) and never while a read-only snapshot is on screen;
+//  * in a replay, manual orders and stepping happen only while paused; a live order also works while ticking. Both need
+//    the session idle, outside an exclusive transition (history actions, archiving) and no read-only snapshot on screen;
 //  * a stale_session conflict refetches state and tells the person; the action is never retried.
-import {ApiError, PaperTrailClient, type Account, type Advance, type CandleJob, type LedgerEvent, type Order, type SessionState, type SessionStep, type SettingsInput} from './client.ts';
+import {ApiError, PaperTrailClient, type Account, type Advance, type CandleJob, type LedgerEvent, type Order, type SessionSave, type SessionState, type SessionStep, type SettingsInput} from './client.ts';
 import type {RequestOptions} from './settings-draft.ts';
 import {el, money, utc} from './format.ts';
 import {haltNote, type RunPanels} from './run-panels.ts';
@@ -318,7 +318,7 @@ export class SessionView {
       this.#account = null;
       this.#runName = name;
       this.#activity = [];
-      this.#log(`${this.#stamp(state)} Reattached to the live session (paused, version ${state.version})`);
+      this.#log(`${this.#stamp(state)} Reattached to the ${state.kind === 'live' ? 'live ' : ''}session (paused, version ${state.version})`);
       currentRun.write({runId: state.runId, sessionId: state.id, name});
       await this.#sync(true);
       return 'attached';
@@ -382,7 +382,28 @@ export class SessionView {
       await this.#handleError(error, session, generation);
       return false;
     } finally {
+      await this.#saveCompleted(session, generation);
       if (generation === this.#generation) { this.#busy = false; this.#render(); }
+    }
+  }
+
+  /**
+   * Saves a live session once, as part of the operation that saw it complete (so nothing else can start in between).
+   * A failed save is reported and left to the person: later operations start from a completed session and never get here.
+   */
+  async #saveCompleted(before: SessionState, generation: number): Promise<void> {
+    const s = this.#session;
+    if (generation !== this.#generation || !s || s.kind !== 'live' || before.status !== 'active' || s.status !== 'completed' || s.savedVersion === s.version) return;
+    const name = this.#deps.runName();
+    try {
+      const result = await this.#deps.client.saveSession(s.id, s.version, name);
+      if (generation !== this.#generation) return;
+      this.#applySave(result, name);
+      this.#notice(`${$('s-notice').textContent} The run was saved to run history.`);
+      void this.#deps.onSaved();
+    } catch (error) {
+      if (generation !== this.#generation) return;
+      this.#notice(`${$('s-notice').textContent} The run could not be saved (${(error as Error).message}). Use Save snapshot to try again.`, true);
     }
   }
 
@@ -426,17 +447,18 @@ export class SessionView {
       return;
     }
     if (error.status === 404) {
+      this.#stopLive();
       this.#session = null;
       this.#account = null;
-      currentRun.clear();
       this.#deps.panels.clear();
-      this.#notice(`The session no longer exists on the server (${error.message}). Start a new one.`, true);
+      // The run pointer stays: after a reload, restore() opens the last saved snapshot or says there was none.
+      this.#notice(`The session no longer exists on the server (${error.message}).${session.savedVersion === null ? '' : ' Its last saved snapshot is in History.'} Start a new one.`, true);
       return;
     }
     this.#fail(error);
   }
 
-  #describe(events: LedgerEvent[]): string[] {
+  #describe(events: LedgerEvent[], live: boolean): string[] {
     const lines: string[] = [];
     for (const event of events) {
       const e = event as LedgerEvent & Record<string, unknown>;
@@ -445,7 +467,7 @@ export class SessionView {
         const who = e['actor'] === 'manual' ? 'Manual' : 'Auto';
         const btc = e['asset'] === 'BTC';
         lines.push(`${clockTime(e.time)} ${who} ${String(e['side'])} ${String(e['asset'])} ${Number(e['qty']).toFixed(btc ? 6 : 3)} @ ${money(Number(e['price']), btc ? 2 : 4)} (fee ${money(Number(e['fee']))})`);
-      } else if (e.type === 'complete') lines.push(`${clockTime(e.time)} Replay complete; positions closed with modeled exit costs`);
+      } else if (e.type === 'complete') lines.push(`${clockTime(e.time)} ${live ? 'Live session' : 'Replay'} complete; positions closed with modeled exit costs`);
     }
     return lines;
   }
@@ -455,7 +477,7 @@ export class SessionView {
     this.#adopt(step.state);
     this.#appendEvents(before, step);
     const now = this.#session!;
-    for (const line of this.#describe(step.events).reverse()) this.#log(line);
+    for (const line of this.#describe(step.events, now.kind === 'live').reverse()) this.#log(line);
     const frames = `${step.framesIngested} frame${step.framesIngested === 1 ? '' : 's'}`;
     this.#log(`${this.#stamp(now)} ${label}: ${frames} ingested`);
     if (label === 'Play') return;
@@ -483,7 +505,7 @@ export class SessionView {
         const before = this.#session!;
         this.#adopt(step.state);
         this.#appendEvents(before, step);
-        for (const line of this.#describe(step.events).reverse()) this.#log(line);
+        for (const line of this.#describe(step.events, step.state.kind === 'live').reverse()) this.#log(line);
         this.#notice(`Manual paper ${order.side} ${order.asset} recorded. This run now includes manual changes.`);
       });
   }
@@ -595,16 +617,20 @@ export class SessionView {
     return !!s && s.kind !== 'live' && s.status === 'active' && !this.#working && !this.#deps.workspace.locked && !this.#snapshotOpen;
   }
 
+  #applySave(result: SessionSave, name: string | null): void {
+    this.#adopt(result.state);
+    if (name) this.#runName = name;
+    currentRun.write({runId: result.state.runId, sessionId: result.state.id, name: this.#runName});
+    this.#log(`${this.#stamp(result.state)} Snapshot saved to run history as ${result.run.id}`);
+  }
+
   async save(): Promise<boolean> {
     if (this.#snapshotOpen) return false;
     const name = this.#deps.runName();
     const saved = await this.#act(
       session => this.#deps.client.saveSession(session.id, session.version, name),
       result => {
-        this.#adopt(result.state);
-        if (name) this.#runName = name;
-        currentRun.write({runId: result.state.runId, sessionId: result.state.id, name: this.#runName});
-        this.#log(`${this.#stamp(result.state)} Snapshot saved to run history as ${result.run.id}`);
+        this.#applySave(result, name);
         this.#notice(`Snapshot saved to run history (run ${result.run.id}). Closing this session keeps it.`);
       });
     if (saved) await this.#deps.onSaved();
@@ -692,7 +718,7 @@ export class SessionView {
     progress.max = Math.max(1, s.frameCount - 1);
     progress.value = s.cursor;
     $('s-cursor').textContent = live ? `${s.frameCount} live observation${s.frameCount === 1 ? '' : 's'}` : `Frame ${s.cursor + 1} of ${s.frameCount}`;
-    $('s-live-note').textContent = live
+    $('s-live-note').textContent = live && s.status === 'completed' ? 'This session has ended.' : live
       ? `Paper session until ${utc(s.scoreEnd)}. ${this.#liveRunning ? `Fresh public quotes are fetched every ${this.#deps.liveTickMs / 1000} s while this tab is visible.` : 'Ticking is paused; use Tick now or Resume live.'}`
       : '';
     $('s-cursor').dataset['cursor'] = String(s.cursor);

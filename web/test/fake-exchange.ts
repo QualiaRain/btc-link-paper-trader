@@ -1,7 +1,10 @@
 // A loopback stand-in for the public exchange endpoints the Python backend reads:
-//   GET /products/{BTC|LINK}-USD/candles?granularity=60[&start=ISO&end=ISO]   (rows newest first)
+//   GET /products/{BTC|LINK}-USD/candles?granularity=60[&start=ISO&end=ISO][&client=NAME]   (rows newest first)
 //   GET /products/{BTC|LINK}-USD/ticker
-// Prices come from one deterministic series (`closeAt`), also used by the test oracle, so the server
+// Like the real endpoint (checked on 2027-01-01) the candle answer leaves out minutes without a trade, honours start and
+// end, includes the minute in progress (with its price so far) when no bounds are given, and serves one body per URL from a
+// cache for 300 seconds. That cache is shared with everybody: other programs ask for the plain granularity, start and end while
+// the last minute is still running, so that URL answers with an unfinished minute for a while. Prices come from one deterministic series (`closeAt`), also used by the test oracle, so the server
 // and the independent JS replay see exactly the same market. Failures and delays can be injected per
 // request, and every request is logged. Nothing here talks to the internet.
 import {createServer, type IncomingMessage, type Server, type ServerResponse} from 'node:http';
@@ -55,10 +58,25 @@ export interface FakeExchange {
   stop(): Promise<void>;
 }
 
+/** What the candle endpoint answers at `now`: the buckets asked for, or without bounds the latest 350, the one in progress included. */
+export function candleAnswer(asset: Asset, start: number | null, end: number | null, now: number, gaps: Gaps = {}): number[][] {
+  const current = Math.floor(now / MINUTE) * MINUTE, bounded = start !== null && end !== null;
+  const rows = candleRows(asset, bounded ? start : current - 349 * MINUTE, Math.min(bounded ? end : current, current), gaps);
+  const newest = rows[0];
+  if (newest && newest[0] === current / 1000) { // still in progress: its close is not final yet
+    const soFar = closeAt(asset, current);
+    rows[0] = [current / 1000, soFar - 1, soFar + 1, soFar, soFar, 0.1];
+  }
+  return rows;
+}
+
+const CACHE_MS = 300_000;
+
 export async function startFakeExchange(options: {gaps?: Gaps} = {}): Promise<FakeExchange> {
   const requests: LoggedRequest[] = [];
   const rules: (Rule & {used: number})[] = [];
   const gaps: Gaps = options.gaps ?? {};
+  const cache = new Map<string, {madeAt: number; body: unknown}>();
   let release = new AbortController();
 
   const sleep = (ms: number): Promise<void> => new Promise(resolve => {
@@ -90,10 +108,16 @@ export async function startFakeExchange(options: {gaps?: Gaps} = {}): Promise<Fa
       const mid = closeAt(asset, Math.floor(now / MINUTE) * MINUTE + MINUTE);
       body = {trade_id: now, price: String(mid), size: '0.01', time: new Date(now).toISOString(), bid: String(Math.round(mid * 0.9999 * 10000) / 10000),
         ask: String(Math.round(mid * 1.0001 * 10000) / 10000), volume: '1'};
-    } else if (logged.start !== null && logged.end !== null) {
-      body = candleRows(asset, logged.start, logged.end, gaps);
     } else {
-      body = candleRows(asset, Math.floor(now / MINUTE) * MINUTE - 299 * MINUTE, Math.floor(now / MINUTE) * MINUTE, gaps); // latest 300 buckets, current one included
+      const key = `${logged.path} ${[...gaps[asset] ?? []].join()}`; // a test that changes the gaps gets a new body
+      const cached = cache.get(key);
+      if (cached && now - cached.madeAt < CACHE_MS) body = cached.body;
+      else {
+        const plain = [...url.searchParams.keys()].sort().join() === 'end,granularity,start';
+        const others = plain && logged.end !== null ? logged.end + MINUTE / 2 : NaN; // halfway through the last minute asked for
+        const madeAt = others < now && now - others < CACHE_MS ? others : now;
+        cache.set(key, {madeAt, body: body = candleAnswer(asset, logged.start, logged.end, madeAt, gaps)});
+      }
     }
     response.writeHead(200, {'content-type': 'application/json', date: new Date().toUTCString()}).end(JSON.stringify(body));
   }

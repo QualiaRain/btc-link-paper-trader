@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,12 +33,18 @@ STATE_KEYS = ("version", "kind", "cursor", "frameCount", "warmupFrameCount", "sc
               "currentFrame", "nextDecisionAt", "manualTradeCount", "summary", "coverage", "receiptCount")
 
 
-def route(world: dict, path: str) -> dict:
+def route(world: dict, target: str) -> dict:
+    path, _, query = target.partition("?")
     if path in (world.get("routes") or {}):
         return world["routes"][path]
     for asset in ("BTC", "LINK"):
-        if path == f"/products/{asset}-USD/candles?granularity=60":
-            return {"status": 200, "json": world["series"][asset]}
+        if path == f"/products/{asset}-USD/candles":
+            rows = world["series"][asset]
+            if not world.get("verbatim"):  # the rows between the start and end asked for, as the real endpoint does
+                asked = parse_qs(query, strict_parsing=True)
+                start, end = (live.date_parse(asked[k][0]) for k in ("start", "end"))
+                rows = [row for row in rows if start <= float(row[0]) * 1000 <= end]
+            return {"status": 200, "json": rows}
         if path == f"/products/{asset}-USD/ticker":
             return {"status": 200, "json": world["ticker"][asset]}
     return {"status": 404, "json": {"message": "NotFound"}}
@@ -46,6 +53,7 @@ def route(world: dict, path: str) -> dict:
 def transport_for(world: dict):
     def transport(url: str, timeout: float):
         assert url.startswith(BASE) and timeout == 15
+        world["now"] = world.get("receivedAt") or world["now"]  # the clock moves once a request has been sent
         r = route(world, url[len(BASE):])
         body = r["text"].encode() if "text" in r else json.dumps(r["json"]).encode()
         return r.get("status", 200), body
@@ -150,15 +158,42 @@ def test_python_live_sessions_match_the_javascript_golden(world, tmp_path):
 def test_goldens_exercise_the_cases_they_claim():
     fetches = golden("fetch-live-market")["scenarios"]
     messages = [s["error"] for s in fetches.values() if "error" in s]
-    for fragment in ("crossed bid/ask quote", "stale or future exchange trade timestamp", "invalid exchange timestamp",
-                     "Invalid market price", "Minute history is stale", "Fewer than seven completed", "Conflicting duplicate minute",
+    for fragment in ("crossed bid/ask quote", "s old; the market may be quiet", "s in the future; this computer's clock", "invalid exchange timestamp",
+                     "Invalid market price", "Conflicting duplicate minute",
                      "Invalid candle OHLC bounds", "Invalid candle row", "Invalid minute bucket", "Market source HTTP 500",
                      "Market source HTTP 404", "Unsupported forecast horizon", "Invalid Coinbase candle response"):
         assert any(fragment in m for m in messages), fragment
     good = [s["frame"] for s in fetches.values() if "frame" in s]
     assert len(good) >= 5 and {len(f["history"]["BTC"]) for f in good} >= {120, 300}
     assert all(set(f["provenance"]) == {"BTC", "LINK"} and f["quotes"]["BTC"]["simulatedQuote"] is False for f in good)
+    # Old, short and empty histories are passed on; the engine decides what it can do with them.
+    old, few, none = (fetches[name]["frame"] for name in ("stale-minute-history", "too-few-candles", "no-candles"))
+    assert old["time"] - old["history"]["BTC"][-1]["time"] > 5 * 60000
+    assert len(few["history"]["LINK"]) == 6 and none["history"]["LINK"] == [] and len(none["history"]["BTC"]) == 120
+    in_flight = fetches["minute-that-ends-while-the-request-is-in-flight"]["frame"]
+    assert 60000 < in_flight["time"] - in_flight["history"]["BTC"][-1]["time"] < 61000  # the minute just ended is left for the next read
+    early, settled = (fetches[f"read-{ms}-ms-after-a-minute-ended"]["frame"] for ms in (999, 1000))
+    assert [f["time"] - f["history"]["BTC"][-1]["time"] for f in (early, settled)] == [60999, 1000]
     sessions = golden("live-sessions")["scenarios"]
+    skipped = {name: [e for st in s["steps"] if isinstance(st.get("events"), list) for e in st["events"] if e["type"] == "decision_skipped"]
+               for name, s in sessions.items() if "steps" in s}
+    assert skipped["default-seven-minute-horizon"] == [] and sessions["default-seven-minute-horizon"]["final"]["summary"]["forecastCount"] == 6
+    stopped = sessions["history-stops-but-quotes-go-on"]
+    assert {e["reason"] for e in skipped["history-stops-but-quotes-go-on"]} >= {"Insufficient, stale or conflicting completed history"}
+    events = {e["type"] for st in stopped["steps"] for e in st.get("events", [])}
+    assert {"forecast_settled", "trade", "stop_loss", "complete"} <= events and stopped["final"]["summary"]["status"] == "completed"
+    for model in ("trend", "same-price"):  # without any candles the stop loss, the drawdown limit and the session end still work
+        name = f"no-candles-stop-limit-and-end-go-on-{model}"
+        account, steps = sessions[name]["final"]["account"], sessions[name]["steps"]
+        kinds = {e["type"] for e in account["ledger"]}
+        assert {"stop_loss", "risk_halt", "complete"} <= kinds and account["status"] == "completed"
+        assert any(st.get("message", "").startswith("Drawdown limit reached") for st in steps)
+        unusable = [e for e in account["ledger"] if e.get("reason") == "Insufficient, stale or conflicting completed history"]
+        settled = [f for f in account["forecasts"] if f["status"] == "settled"]
+        if model == "trend":
+            assert len(unusable) == 2 * 5 and account["forecasts"] == []  # both assets at all five decisions
+        else:
+            assert unusable == [] and len(settled) == len(account["forecasts"]) > 0
     assert "error" in sessions["opening-fetch-fails-no-session"]
     gap = sessions["ticks-gap-and-completion-at-duration"]
     types = {e["type"] for st in gap["steps"] if isinstance(st.get("events"), list) for e in st["events"]}

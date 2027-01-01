@@ -24,7 +24,7 @@ async function readJSON(url) {
     const data = await response.json();
     return {data, receivedAt: Date.now(), url: String(url)};
   } catch (error) {
-    throw new Error(`Market data unavailable (${url}): ${error.message}`);
+    throw new Error(`Market data unavailable (${String(url).split('?')[0]}): ${error.message}`);
   } finally {
     clearTimeout(timeout);
   }
@@ -79,7 +79,25 @@ export function sampleCoverage(sample, warmupFrameCount = 0) {
   return Object.fromEntries(ASSETS.map(asset => [asset, block()]));
 }
 
-function completedHistory(rows, receivedAt) {
+// The 300 buckets that end with the last completed minute, as the query of the candle URL.
+// KEEP `client`. Coinbase's servers keep one answer per URL for up to five minutes and give it to everybody. Other programs
+// ask for this same granularity, start and end while the last minute is still running, so without the label we get their
+// old copy, with that minute missing or its price unfinished (8 of 8 reads on the real API on 2027-01-01; with it 0 of 8).
+// The label makes the URL this app's own. It names the app only and says nothing about the user.
+// A minute counts as finished one second after it ended. An answer made in the first tenth of a second can still lack it (2 of
+// 23 such reads on that day), and the cache would repeat that answer to all users of this app for the rest of the minute.
+const SETTLE_MS = 1000;
+function candleQuery(now) {
+  const end = Math.floor((now - SETTLE_MS) / MINUTE) * MINUTE - MINUTE;
+  return {end, query: new URLSearchParams({granularity: '60', start: new Date(end - 299*MINUTE).toISOString(),
+    end: new Date(end).toISOString(), client: 'paper-trail'})};
+}
+
+// `end` is the last bucket asked for. A later one is never used: it was still open when the request was made, so the
+// answer may hold an unfinished price even if that minute has ended by the time it arrives.
+// Short or old history is returned as it is. The engine skips a trend forecast it cannot make from it and records that,
+// while settlement, stops, limits and the session end go on with the fresh quote.
+function completedHistory(rows, receivedAt, end) {
   if (!Array.isArray(rows)) throw new Error('Invalid Coinbase candle response');
   const cutoff = Math.floor(receivedAt / MINUTE) * MINUTE;
   const seen = new Map();
@@ -88,32 +106,32 @@ function completedHistory(rows, receivedAt) {
     const bucket = Number(row[0])*1000;
     if (!Number.isSafeInteger(bucket) || bucket % MINUTE) throw new Error('Invalid minute bucket');
     const closeTime = bucket + MINUTE;
-    if (closeTime > cutoff) continue;
+    if (closeTime > cutoff || bucket > end) continue;
     const low = price(row[1]), high = price(row[2]), open = price(row[3]), close = price(row[4]);
     if (low > Math.min(open, close) || high < Math.max(open, close)) throw new Error('Invalid candle OHLC bounds');
     if (seen.has(closeTime) && seen.get(closeTime) !== close) throw new Error('Conflicting duplicate minute');
     seen.set(closeTime, close);
   }
-  const history = [...seen].sort((a,b) => a[0]-b[0]).slice(-300).map(([time, price]) => ({time, price}));
-  if (history.length < 7) throw new Error('Fewer than seven completed candle observations');
-  if (receivedAt-history.at(-1).time > 5*MINUTE) throw new Error('Minute history is stale');
-  return history;
+  return [...seen].sort((a,b) => a[0]-b[0]).slice(-300).map(([time, price]) => ({time, price}));
 }
 
 export async function fetchLiveMarket(horizonMs) {
   if (!HORIZONS.has(horizonMs)) throw new Error('Unsupported forecast horizon');
+  const {end, query} = candleQuery(Date.now());
   const reads = await Promise.all(ASSETS.map(async asset => {
     const [candles, ticker] = await Promise.all([
-      readJSON(`${BASE}/products/${asset}-USD/candles?granularity=60`),
+      readJSON(`${BASE}/products/${asset}-USD/candles?${query}`),
       readJSON(`${BASE}/products/${asset}-USD/ticker`)
     ]);
     const exchangeTime = Date.parse(ticker.data.time);
     if (!Number.isFinite(exchangeTime)) throw new Error(`${asset}: invalid exchange timestamp`);
     const age = ticker.receivedAt-exchangeTime;
-    if (age < -5000 || age > 120_000) throw new Error(`${asset}: stale or future exchange trade timestamp`);
+    const seconds = Math.round(Math.abs(age)/1000);
+    if (age < -5000) throw new Error(`${asset}: last trade is ${seconds} s in the future; this computer's clock is probably slow`);
+    if (age > 120_000) throw new Error(`${asset}: last trade is ${seconds} s old; the market may be quiet or this computer's clock may be fast`);
     const bid = price(ticker.data.bid), ask = price(ticker.data.ask);
     if (bid > ask) throw new Error(`${asset}: crossed bid/ask quote`);
-    return {asset, history: completedHistory(candles.data, candles.receivedAt),
+    return {asset, history: completedHistory(candles.data, candles.receivedAt, end),
       quote: {bid, ask, mid: (bid+ask)/2, observedAt: ticker.receivedAt,
         receivedAt: ticker.receivedAt, exchangeTime, exchangeTimestamp: ticker.data.time,
         lastTradePrice: price(ticker.data.price), source: 'Coinbase Exchange public ticker bid/ask',
@@ -131,8 +149,8 @@ export async function fetchLiveMarket(horizonMs) {
   }
   return {time, quotes, history, provenance, horizonMs, source: 'Coinbase Exchange public REST',
     receivedAt: time, documentation: DOCUMENTATION,
-    assumptions: {warmup: 'Up to300 completed one-minute observations for every horizon; missing minutes are not filled.',
-      trend: 'The core uses seven prior observations and actual elapsed time. Scaling a short recent trend to long horizons is an assumption, not calibrated predictive evidence.',
+    assumptions: {warmup: 'Each frame stores the most recent completed one-minute observations per asset, up to lookback + 1; missing minutes are not filled.',
+      trend: 'The core uses the configured number of earlier observations and actual elapsed time. Scaling a short recent trend to long horizons is an assumption, not calibrated predictive evidence.',
       timestamps: 'observedAt is local HTTP receipt time. exchangeTime is last-trade event time, not a separately timestamped order-book update.',
       execution: 'Public snapshots are not executable orders. Paper fills omit latency, market impact and queue position.'}};
 }

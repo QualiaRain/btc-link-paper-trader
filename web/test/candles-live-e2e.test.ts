@@ -3,7 +3,7 @@
 import {after, before, describe, it} from 'node:test';
 import assert from 'node:assert/strict';
 import {ApiError, PaperTrailClient, type CandleJob, type SessionState} from '../src/client.ts';
-import {startFakeExchange, MINUTE, type FakeExchange} from './fake-exchange.ts';
+import {closeAt, startFakeExchange, MINUTE, type FakeExchange} from './fake-exchange.ts';
 import {assertParity, createRangeOracle, observe} from './oracle.ts';
 import {startApi, type RunningApi} from './server.ts';
 import {verifyRecord} from './verify.ts';
@@ -126,6 +126,7 @@ describe('live paper sessions (fake exchange)', () => {
   it('starts, ticks (frames and version increase), keeps state on a 502, trades manually, and saves a verifying record', async () => {
     // Automatic entries use at most half the cash, so the manual buy below always has cash to spend.
     const settings = {config: {mode: 'live' as const, durationMs: 7_200_000, allocationFraction: 0.25}};
+    const requestsBefore = fake.requests.length;
     let state = await client.createSession({settings, name: 'live e2e'});
     assert.equal(state.kind, 'live');
     assert.equal(state.status, 'active');
@@ -165,6 +166,13 @@ describe('live paper sessions (fake exchange)', () => {
     assert.equal(checked.futureFrames, 0);
     assert.equal(record.manualTradeCount, 1);
     assert.equal(record.config['mode'], 'live');
+    // The exchange's cache holds an unfinished minute for the plain candle URL; the label on ours avoids that copy.
+    const asked = fake.requests.slice(requestsBefore).filter(r => r.kind === 'candles');
+    assert.ok(asked.length >= 10 && asked.every(r => r.path.endsWith('&client=paper-trail')));
+    for (const frame of (record as any).market.dataset.frames) for (const asset of ['BTC', 'LINK'] as const) {
+      assert.equal(frame.history[asset].length, 8);
+      for (const row of frame.history[asset]) assert.equal(row.price, closeAt(asset, row.time), `${asset} ${new Date(row.time).toISOString()}`);
+    }
     await client.closeSession(state.id);
   });
 

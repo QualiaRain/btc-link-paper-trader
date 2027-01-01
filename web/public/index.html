@@ -22,8 +22,8 @@
   </nav>
 
   <section class="panel" id="session-panel" data-status="none" aria-labelledby="session-title">
-    <h2 id="session-title">Stepwise session <span class="muted small">(sample, simulated cash)</span></h2>
-    <p class="muted small">Starts from the settings in Config. The server reveals one frame at a time; later frames are never sent. Manual orders and stepping work only while paused.</p>
+    <h2 id="session-title">Session <span class="muted small">(simulated cash)</span></h2>
+    <p class="muted small">Starts from the settings in Config. In a replay the server reveals one frame at a time (later frames are never sent), and stepping and orders work only while paused. In a live session an order fetches a fresh quote and also works while ticking.</p>
     <p id="s-notice" role="status" class="notice">No session yet.</p>
     <div class="actions">
       <label class="inline">Run name<input id="name" type="text" maxlength="100" placeholder="Optional" autocomplete="off"></label>
@@ -39,7 +39,7 @@
     </div>
     <p id="fetch-summary" class="muted small"></p>
     <p id="s-empty" class="muted">Start a session to step through the included sample one frame or one decision at a time, or open a saved run from History.</p>
-    <p id="s-background" class="muted" hidden>A live session is paused in the background while you view a read-only snapshot. Close the snapshot to return to it.</p>
+    <p id="s-background" class="muted" hidden>Your session is paused in the background while you view a read-only snapshot. Close the snapshot to return to it.</p>
     <div id="s-state" hidden>
       <dl class="clock">
         <div><dt>Clock (latest frame)</dt><dd id="s-clock"></dd></div>
