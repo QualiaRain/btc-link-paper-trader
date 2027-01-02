@@ -106,6 +106,7 @@ Regenerate after changing the API: `python -m paper_trail.contract` (in `backend
   unfinished newest minute in 8 of 8 reads, and with it in none of 8. A minute counts as finished one second after it ends:
   an answer made in the first tenth of a second can lack it, and the cache would then repeat that answer to everybody. Old, short or empty minute history is not a failed
   fetch: the engine skips the trend decision, records why, and settlement, stops, limits and the session end go on.
+  Date-range replay does the same for batches that end in the last ten minutes; older batches keep the plain URL.
   Sessions live in memory only: reattach works while the server runs; saved snapshots persist. The page saves a live
   session once when it completes.
 
