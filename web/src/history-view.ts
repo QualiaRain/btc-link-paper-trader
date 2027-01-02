@@ -37,7 +37,7 @@ export class HistoryView {
       $('history-count').textContent = `(${runs.length})`;
       $('history-status').textContent = runs.length
         ? `${runs.length} saved run${runs.length === 1 ? '' : 's'}. Snapshots overwrite the same run ID; exports include the full evidence.`
-        : 'No saved runs yet. Start a session, then save, finish or export it.';
+        : 'No saved runs yet. Start a session, then save or export it. A live session is also saved when it completes.';
       $('history').replaceChildren(...runs.map(run => this.#card(run)));
       return runs;
     } catch (error) {
@@ -131,7 +131,7 @@ export class HistoryView {
         await sessions.pause();
         const s = sessions.session;
         if (s && s.savedVersion !== s.version && !(await sessions.save())) {
-          this.#deps.notify('The live session could not be saved, so its latest progress is not in this export.', true);
+          this.#deps.notify('The current session could not be saved, so its latest progress is not in this export.', true);
         }
         const all = await client.exportAllRuns();
         this.#deps.download(all, 'paper-trail-all-runs.json');

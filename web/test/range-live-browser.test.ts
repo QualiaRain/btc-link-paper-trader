@@ -3,13 +3,15 @@
 // engine.js; live sessions (wall-clock quotes) are checked structurally and with the original history.js.
 import {after, before, describe, it, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import type {Browser, Page} from 'playwright-core';
 import {PaperTrailClient} from '../src/client.ts';
 import {startFakeExchange, type FakeExchange} from './fake-exchange.ts';
 import {createRangeOracle, type RangeOracle} from './oracle.ts';
 import {startApi, type RunningApi} from './server.ts';
-import {assertCoverageShown, assertMatchesOracle, assertNoFutureFrames, assertRunPanels, idle, launch, openPage, press, read, readPanels, setVisibility, type Seen} from './support.ts';
+import {assertCoverageShown, assertMatchesOracle, assertNoFutureFrames, assertRunPanels, idle, launch, openPage, press, read, readPanels, setVisibility, type Seen, type View} from './support.ts';
 import {verifyRecord} from './verify.ts';
 
 let api: RunningApi;
@@ -387,4 +389,155 @@ describe('live paper sessions through the page (fake exchange)', () => {
     await waitActive(page);
     assert.equal(await page.locator('#session-panel').getAttribute('data-kind'), 'live');
   }));
+
+  // ---- completion and loss of a live session --------------------------------------------------------
+  const panelData = (page: Page, key: string) => page.locator('#session-panel').getAttribute(`data-${key}`);
+  const saves = (seen: Seen) => seen.order.filter(line => line.endsWith('/save')).length;
+  /** Start a live session that reaches its end after about a second of ticking. */
+  async function startShortLive(page: Page, name: string): Promise<View> {
+    await page.setInputFiles('#settings-file', {name: 'settings.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(
+      {format: 'paper-trail-settings-v2', config: {mode: 'live', durationMs: 1200}, replay: {source: 'sample', halfSpreadBps: 2}}))});
+    await page.waitForFunction(() => document.getElementById('notice')!.textContent!.startsWith('Settings validated'));
+    await page.fill('#name', name);
+    await page.click('#s-start-live');
+    await waitActive(page);
+    return read(page);
+  }
+  const waitCompleted = async (page: Page): Promise<void> => {
+    await page.waitForFunction(() => document.getElementById('session-panel')!.dataset['status'] === 'completed', undefined, {timeout: 30_000});
+    await idle(page);
+  };
+
+  it('a live session that completes is saved once by itself, and says so without replay wording', t => scenario(t, '?liveTickMs=200', async ({page, seen}) => {
+    const started = await startShortLive(page, 'finished live run');
+    await waitCompleted(page);
+    await page.waitForTimeout(700);
+    assert.equal(saves(seen), 1, 'saved exactly once');
+    const view = await read(page);
+    assert.equal(view.notice, 'The live session reached its configured duration. Positions were closed with modeled exit costs. The run was saved to run history.');
+    assert.equal(view.noticeIsError, false);
+    assert.equal(await page.locator('#s-saved').innerText(), 'Saved (up to date)');
+    assert.equal(view.version, (await client.getSession(view.id)).version, 'the page tracks the version the save made');
+    const record = await client.getRun(started.runId);
+    assert.equal(record.status, 'completed');
+    assert.equal(record.name, 'finished live run');
+    assert.ok(view.activity.some(line => /^\d\d:\d\d:\d\d Live session complete; positions closed with modeled exit costs$/.test(line)), view.activity.join('\n'));
+    assert.ok(!view.activity.some(line => line.includes('Replay')), view.activity.join('\n'));
+    assert.equal(await page.locator('#s-live-note').innerText(), 'This session has ended.');
+    await page.click('#view-history');
+    const card = page.locator(`#history [data-run-id="${started.runId}"]`);
+    await card.waitFor();
+    await card.locator('[data-action=open]').click();
+    await page.locator('#snapshot-banner').waitFor({state: 'visible'});
+    await page.click('#snapshot-close');
+    assert.equal(await sessionNotice(page), 'Back to your live session (completed).');
+    assert.equal(saves(seen), 1);
+  }));
+
+  it('a replay that finishes is not saved by itself', t => scenario(t, '', async ({page, seen}) => {
+    await page.click('#s-start');
+    await waitActive(page);
+    await idle(page);
+    await press(page, '#s-finish', '/advance');
+    await waitCompleted(page);
+    await page.waitForTimeout(300);
+    assert.equal(saves(seen), 0);
+    assert.equal(await page.locator('#s-saved').innerText(), 'Not saved yet');
+  }));
+
+  it('a failed save at completion says so, is not retried, and can be repeated by hand', t => scenario(t, '?liveTickMs=200', async ({page, seen}) => {
+    const started = await startShortLive(page, 'unsaved live run');
+    await page.route('**/v1/sessions/*/save', route => route.fulfill({status: 500, contentType: 'application/json',
+      body: JSON.stringify({error: {code: 'internal_error', message: 'disk is full'}})}));
+    await waitCompleted(page);
+    const view = await read(page);
+    assert.equal(view.notice, 'The live session reached its configured duration. Positions were closed with modeled exit costs. The run could not be saved (disk is full). Use Save snapshot to try again.');
+    assert.equal(view.noticeIsError, true);
+    assert.equal(await page.locator('#s-saved').innerText(), 'Not saved yet');
+    await setVisibility(page, true);
+    await setVisibility(page, false);
+    await page.waitForTimeout(1000);
+    assert.equal(saves(seen), 1, 'the failed save is not retried');
+    assert.equal(await sessionNotice(page), view.notice);
+    await press(page, '#s-save', '/save');
+    await page.waitForTimeout(300);
+    assert.equal(saves(seen), 2, 'a second failure by hand is not repeated either');
+    await page.unroute('**/v1/sessions/*/save');
+    await press(page, '#s-save', '/save');
+    assert.match(await sessionNotice(page), /^Snapshot saved to run history/);
+    assert.equal((await client.getRun(started.runId)).status, 'completed');
+  }));
+
+  it('the panel text is true for a live session, and returning from a snapshot says where you are', t => scenario(t, '', async ({page}) => {
+    assert.equal(await page.locator('#session-title').innerText(), 'Session (simulated cash)');
+    const intro = await page.locator('#session-title + p').innerText();
+    assert.match(intro, /In a replay the server reveals one frame at a time .*stepping and orders work only while paused\./);
+    assert.match(intro, /In a live session an order fetches a fresh quote and also works while ticking\.$/);
+    await page.fill('#allocation', '25');
+    await page.click('#s-start-live');
+    await waitActive(page);
+    await idle(page);
+    assert.equal(await panelData(page, 'live'), 'true');
+    await press(page, '#s-buy-BTC', '/orders'); // as the intro says: works while ticking
+    assert.match(await sessionNotice(page), /^Manual paper buy BTC recorded/);
+    await press(page, '#s-save', '/save');
+    const {runId} = await read(page);
+    await page.click('#view-history');
+    await page.locator(`#history [data-run-id="${runId}"] [data-action=open]`).click();
+    await page.locator('#snapshot-banner').waitFor({state: 'visible'});
+    assert.match(await sessionNotice(page), /^Read-only snapshot opened\./);
+    assert.equal(await page.locator('#snapshot-close').innerText(), 'Back to your live session');
+    await page.click('#snapshot-close');
+    assert.equal(await sessionNotice(page), 'Back to your live session (paused).');
+    assert.match(await page.locator('#s-live-note').innerText(), /Ticking is paused; use Tick now or Resume live\.$/);
+    await page.reload();
+    await waitActive(page);
+    await idle(page);
+    assert.match(await sessionNotice(page), /^Reattached to your live session \(paused, version \d+\)/);
+  }));
+
+  it('after a server restart the lost live session stops ticking, keeps its message, and a reload opens the saved snapshot', async t => {
+    if (!browser) { t.skip(`no Chromium available: ${problem}`); return; }
+    const dataDir = mkdtempSync(join(tmpdir(), 'paper-trail-restart-'));
+    const env = {PAPER_TRAIL_DATA_DIR: dataDir, PAPER_TRAIL_CANDLE_BASE_URL: fake.baseUrl, PAPER_TRAIL_LIVE_BASE_URL: fake.baseUrl};
+    const original = await startApi({env});
+    let restarted: RunningApi | undefined;
+    const {page, seen} = await openPage(browser, original, {query: '?liveTickMs=300'});
+    try {
+      await page.click('#view-history');
+      assert.equal(await page.locator('#history-status').innerText(), 'No saved runs yet. Start a session, then save or export it. A live session is also saved when it completes.');
+      await page.click('#s-start-live');
+      await waitActive(page);
+      await page.click('#s-play'); // pause for a quiet save
+      await idle(page);
+      await press(page, '#s-save', '/save');
+      const {runId} = await read(page);
+      await page.click('#s-play');
+      // The "restart": a second server with the same saved runs and no sessions takes over the page's API calls.
+      restarted = await startApi({env});
+      const target = restarted.baseUrl;
+      await page.route('**/v1/**', async route => route.fulfill({response: await route.fetch({url: route.request().url().replace(original.baseUrl, target)})}));
+      await waitSessionNotice(page, 'The session no longer exists on the server');
+      await idle(page);
+      const lost = await sessionNotice(page);
+      assert.match(lost, /Its last saved snapshot is in History\. Start a new one\.$/);
+      assert.equal(await panelData(page, 'status'), 'none');
+      assert.equal(await panelData(page, 'live'), 'false', 'ticking stopped with the session');
+      const ticks = seen.order.filter(line => line.endsWith('/tick')).length;
+      await setVisibility(page, true);
+      await setVisibility(page, false);
+      await page.waitForTimeout(900);
+      assert.equal(await sessionNotice(page), lost, 'hiding and showing the tab keeps the message');
+      assert.equal(seen.order.filter(line => line.endsWith('/tick')).length, ticks);
+      await page.reload();
+      await page.locator('#snapshot-banner').waitFor({state: 'visible'});
+      assert.equal(await sessionNotice(page), 'Your session no longer exists. Showing its last saved snapshot, read-only.');
+      assert.match(await page.locator('#snapshot-text').innerText(), new RegExp(runId));
+    } finally {
+      await page.close();
+      original.stop();
+      restarted?.stop();
+      rmSync(dataDir, {recursive: true, force: true});
+    }
+  });
 });

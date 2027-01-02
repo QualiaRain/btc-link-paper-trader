@@ -15,7 +15,7 @@ function harness(){
   const record={account:snapshot,config:snapshot.config,market:{settings:normalizeSettings({config:snapshot.config})},name:'saved'},quote=deferred(),sample=deferred(),saved=deferred(),writes=[],applied=[];
   const context=vm.createContext({account:owner,dataset:{frames:[initial]},frame:initial,cursor:0,
     busy:false,active:false,readOnly:false,generation:0,runId:'original',runName:'original',
-    runSettings:null,runKind:'live',storageError:false,fetchController:null,cachedSample:null,
+    runSettings:null,runKind:'live',storageError:false,conflict:false,lastSave:null,neverSaved:()=>({}),separateCopy(){},fetchController:null,cachedSample:null,
     createAccount,ingest,manualTrade,normalizeSettings,sampleCoverage,fetchLiveMarket:()=>quote.promise,
     loadSample:()=>sample.promise,getRun:async()=>record,
     trimLive:x=>x,$:()=>({value:'test',hidden:false}),crypto:{randomUUID:()=> 'new-id'},

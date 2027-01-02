@@ -187,8 +187,21 @@ function database() {
   return databasePromise;
 }
 
-export async function saveRun(record) {
-  const saved = exportRun(record);
+export class RunConflictError extends Error {
+  constructor() {
+    super('This run was changed in another tab, so this tab’s copy was not saved.');
+    this.name = 'RunConflictError';
+  }
+}
+
+// Resolves to the record as stored. `expectedUpdatedAt` is the updatedAt the caller last loaded or saved (null for a
+// run it never saved): if the stored run has another one, somebody else saved it since and nothing is written. The
+// comparison and the write share one transaction. Each save moves updatedAt forward, even within one millisecond or
+// after the clock was set back, so it identifies the save. A completed run is never replaced by an unfinished one.
+// `unchanged` says the run is still as the caller last loaded or saved it: after the same checks the stored record is
+// returned and nothing is written, so another tab that has the run open sees no change where there was none.
+export async function saveRun(record, {expectedUpdatedAt, unchanged = false} = {}) {
+  let saved = exportRun(record);
   const db = await database();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['runs', 'metadata'], 'readwrite');
@@ -196,13 +209,28 @@ export async function saveRun(record) {
     const existing = transaction.objectStore('metadata').get(saved.id);
     existing.onsuccess = () => {
       try {
-        if (existing.result) saved.createdAt = existing.result.createdAt;
-        runs.put(saved);
-        transaction.objectStore('metadata').put(runMetadata(saved));
-      } catch (error) {transaction.abort(); reject(error);}
+        const stored = existing.result;
+        if (stored) {
+          if ((expectedUpdatedAt !== undefined && (stored.updatedAt ?? null) !== expectedUpdatedAt)
+              || (stored.status === 'completed' && saved.status !== 'completed')) throw new RunConflictError();
+          saved.createdAt = stored.createdAt;
+          const next = Date.parse(stored.updatedAt) + 1;
+          if (Date.parse(saved.updatedAt) < next) saved.updatedAt = new Date(next).toISOString();
+          if (unchanged) {
+            const current = runs.get(saved.id);
+            current.onsuccess = () => {if (current.result) saved = current.result; else write();};
+            return;
+          }
+        }
+        write();
+      } catch (error) {reject(error); transaction.abort();}
     };
-    transaction.oncomplete = () => resolve(saved.id);
-    transaction.onerror = transaction.onabort = () => reject(new Error(`Run was not saved (${transaction.error?.message ?? 'storage unavailable or full'}). Export it before starting another run.`));
+    const write = () => {
+      runs.put(saved);
+      transaction.objectStore('metadata').put(runMetadata(saved));
+    };
+    transaction.oncomplete = () => resolve(saved);
+    transaction.onerror = transaction.onabort = () => reject(new Error(`Run was not saved (${transaction.error?.message || 'storage unavailable or full'}). Export it before starting another run.`));
   });
 }
 

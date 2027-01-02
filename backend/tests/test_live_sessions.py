@@ -14,7 +14,7 @@ from paper_trail.canonical import sha256_canonical
 from paper_trail.errors import ApiProblem
 from paper_trail.records import RunStore
 from paper_trail.sessions import SessionService
-from test_live import MINUTE, FakeMarket, market  # noqa: F401  (fixture)
+from test_live import MINUTE, FakeMarket, iso_micro, market  # noqa: F401  (fixture)
 
 LIVE = {"settings": {"config": {"mode": "live", "horizonMs": 60000, "lookbackIntervals": 3, "durationMs": 1800000}}}
 
@@ -133,7 +133,7 @@ def test_failed_reads_are_a_502_that_changes_nothing(client, market):
     state = start(client)
     before = client.get(f"/v1/sessions/{state['id']}/account").json()
     broken = [{"status": 500, "json": {}}, {"status": 404, "json": {}}, {"text": "not json"}, {"status": 200, "json": {"x": 1}}]
-    for path in ("/products/BTC-USD/candles?granularity=60", "/products/LINK-USD/ticker"):
+    for path in ("/products/BTC-USD/candles", "/products/LINK-USD/ticker"):
         for failure in broken:
             market.fail[path] = failure
             for call in (lambda: tick(client, state, market, status=502),
@@ -143,9 +143,65 @@ def test_failed_reads_are_a_502_that_changes_nothing(client, market):
                 assert client.get(f"/v1/sessions/{state['id']}/account").json() == before
         market.fail.clear()
     market.ticker_age_ms = 130000  # an old last trade is refused, not traded on
-    assert "stale or future exchange trade timestamp" in tick(client, state, market, status=502)["error"]["message"]
+    assert tick(client, state, market, status=502)["error"]["message"] == \
+        "BTC: last trade is 130 s old; the market may be quiet or this computer's clock may be fast"
     market.ticker_age_ms = 800
     assert tick(client, state, market)["state"]["version"] == 2  # recovers on the next good read
+
+
+SKIPPED = "Insufficient, stale or conflicting completed history"
+
+
+def account_of(client, state):
+    return client.get(f"/v1/sessions/{state['id']}/account").json()["account"]
+
+
+@pytest.mark.parametrize("phase", range(5))
+def test_default_seven_minute_decisions_use_finished_minutes_although_replies_are_cached_for_five(client, market, store, phase):
+    market.now += phase * MINUTE
+    market.empty["LINK"] = {int(market.now // MINUTE) + 9}  # one minute without a trade
+    state = start(client, {"settings": {"config": {"mode": "live"}}})
+    assert state["config"]["horizonMs"] == 7 * MINUTE
+    for _ in range(22 * 6):
+        state = tick(client, state, market, step_ms=10000)["state"]
+    account = account_of(client, state)
+    assert [e for e in account["ledger"] if e["type"] == "decision_skipped"] == []
+    assert len(account["forecasts"]) == 8  # both assets at 0, 7, 14 and 21 minutes
+    assert sum(f["status"] == "settled" for f in account["forecasts"]) == 6
+    saved = client.post(f"/v1/sessions/{state['id']}/save", json={"expectedVersion": state["version"]}).json()
+    for frame in client.get(f"/v1/runs/{saved['run']['id']}/export").json()["market"]["dataset"]["frames"]:
+        for asset in ("BTC", "LINK"):
+            for row in frame["history"][asset]:
+                assert row["price"] == FakeMarket.close(asset, int(row["time"] // MINUTE) - 1), (asset, row)
+
+
+def test_old_or_empty_minute_history_only_skips_the_trend_decision(client, market):
+    config = {**LIVE["settings"]["config"], "lookbackIntervals": 1, "durationMs": 720000, "stopLossBps": 50}
+    state = start(client, {"settings": {"config": config}})
+    market.last_minute = int(market.now // MINUTE) - 1  # no newer minute is published from here on, but quotes go on
+    state = tick(client, state, market, step_ms=MINUTE)["state"]
+    assert sum(f["status"] == "settled" for f in account_of(client, state)["forecasts"]) == 2
+    state = tick(client, state, market, step_ms=6 * MINUTE)["state"]  # the newest minute is now over five minutes old
+    account = account_of(client, state)
+    assert [(e["asset"], e["reason"]) for e in account["ledger"] if e["type"] == "decision_skipped" and e["time"] == market.now] \
+        == [("BTC", SKIPPED), ("LINK", SKIPPED)]
+    state = order(client, state, market)["state"]
+    for asset in ("BTC", "LINK"):
+        market.fail[f"/products/{asset}-USD/candles"] = {"status": 200, "json": []}
+    market.fail["/products/BTC-USD/ticker"] = {"status": 200, "json": {
+        "time": iso_micro(market.now + 30000), "price": "40000", "bid": "39999", "ask": "40001"}}
+    step = tick(client, state, market, step_ms=30000)
+    assert [e["type"] for e in step["events"]] == ["stop_loss", "trade"] and step["state"]["summary"]["perAsset"]["BTC"]["qty"] == 0
+    market.fail.pop("/products/BTC-USD/ticker")
+    done = tick(client, step["state"], market, step_ms=5 * MINUTE)["state"]
+    assert done["status"] == "completed"
+
+
+def test_the_same_price_rule_needs_no_minute_history(client, market):
+    for asset in ("BTC", "LINK"):
+        market.fail[f"/products/{asset}-USD/candles"] = {"status": 200, "json": []}
+    state = start(client, {"settings": {"config": {"mode": "live", "model": "same-price"}}})
+    assert len(account_of(client, state)["forecasts"]) == 2
 
 
 def test_creation_with_a_failed_read_makes_no_session(client, market, store):

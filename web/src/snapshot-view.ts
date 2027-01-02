@@ -23,7 +23,11 @@ export class SnapshotView {
 
   constructor(deps: SnapshotDeps) {
     this.#deps = deps;
-    $('snapshot-close').addEventListener('click', () => this.close());
+    $('snapshot-close').addEventListener('click', () => {
+      this.close();
+      const s = this.#deps.sessions.session;
+      this.#deps.sessions.notify(s ? `Back to your ${s.kind === 'live' ? 'live ' : ''}session (${s.status === 'active' ? 'paused' : s.status}).` : 'Snapshot closed.');
+    });
     this.#render();
   }
 
@@ -78,8 +82,8 @@ export class SnapshotView {
     const record = this.#record;
     $('snapshot-banner').hidden = !record;
     if (!record) return;
-    const live = !!this.#deps.sessions.session;
+    const session = this.#deps.sessions.session;
     $('snapshot-text').textContent = `Read-only snapshot of “${record.name}” (run ${record.id}), saved ${utcIso(record.updatedAt)}. Its results will not change; stepping, orders and saving are off.`;
-    $('snapshot-close').textContent = live ? 'Back to live session' : 'Close snapshot';
+    $('snapshot-close').textContent = session ? `Back to your ${session.kind === 'live' ? 'live ' : ''}session` : 'Close snapshot';
   }
 }

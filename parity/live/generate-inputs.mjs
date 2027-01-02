@@ -40,14 +40,14 @@ function ticker(seed, rows, now, {ageMs = 800, halfBps = 2, decimals = 4} = {}) 
   const now = T0 + 30 * M + 20500, base = series(10, now - 120 * M, now);
   const world = (mutate = () => {}, extra = {}) => { const w = {now, horizonMs: 420000, series: structuredClone(base), ticker: ticker(11, base, now), ...extra};
     mutate(w); return w; };
-  const path = (asset, kind) => `/products/${asset}-USD/${kind === 'candles' ? 'candles?granularity=60' : 'ticker'}`;
+  const path = (asset, kind) => `/products/${asset}-USD/${kind}`;
   write('fetch-live-market', 'live-fetch', [
     {name: 'good-quote-and-history', ...world()},
     {name: 'good-one-minute-horizon-offset-timestamp', ...world(w => { for (const a of ['BTC', 'LINK']) w.ticker[a].time = new Date(now - 2500).toISOString().replace('Z', '').replace(/\.\d+$/, '') + '+00:00'; }, {horizonMs: 60000})},
     {name: 'numeric-ticker-fields-and-string-candles', ...world(w => { w.ticker.BTC.bid = 60999.5; w.ticker.BTC.ask = 61000.5; w.ticker.BTC.price = 61000; w.series.LINK = w.series.LINK.map(r => r.map(String)); })},
-    {name: 'history-truncated-to-300-and-incomplete-minute-ignored', ...(() => { const long = series(12, now - 330 * M, now); return {now, horizonMs: 900000, series: long, ticker: ticker(13, long, now)}; })()},
+    {name: 'history-truncated-to-300-and-incomplete-minute-ignored', ...(() => { const long = series(12, now - 330 * M, now); return {now, horizonMs: 900000, series: long, ticker: ticker(13, long, now), verbatim: true}; })()},
     {name: 'duplicate-minute-with-same-close-is-fine', ...world(w => { w.series.BTC.push([...w.series.BTC[5]]); })},
-    {name: 'invalid-rows-after-the-cutoff-are-ignored', ...world(w => { w.series.BTC.unshift([(floorMinute(now) + M) / 1000, -1, 'x', 0, 0, 0]); w.series.BTC.unshift([floorMinute(now) / 1000, 'bad', 1, 1, 1, 1]); })},
+    {name: 'invalid-rows-after-the-cutoff-are-ignored', ...world(w => { w.series.BTC.unshift([(floorMinute(now) + M) / 1000, -1, 'x', 0, 0, 0]); w.series.BTC.unshift([floorMinute(now) / 1000, 'bad', 1, 1, 1, 1]); }, {verbatim: true})},
     {name: 'crossed-bid-ask', ...world(w => { w.ticker.LINK.bid = '19.5'; w.ticker.LINK.ask = '19.4'; })},
     {name: 'stale-ticker-trade-time', ...world(w => { w.ticker.LINK.time = new Date(now - 150000).toISOString(); })},
     {name: 'future-ticker-trade-time', ...world(w => { w.ticker.BTC.time = new Date(now + 9000).toISOString(); })},
@@ -55,13 +55,16 @@ function ticker(seed, rows, now, {ageMs = 800, halfBps = 2, decimals = 4} = {}) 
     {name: 'zero-ask-price', ...world(w => { w.ticker.BTC.ask = '0'; })},
     {name: 'non-numeric-bid', ...world(w => { w.ticker.LINK.bid = 'n/a'; })},
     {name: 'missing-last-trade-price', ...world(w => { delete w.ticker.BTC.price; })},
+    {name: 'minute-that-ends-while-the-request-is-in-flight', ...world(w => { w.now = floorMinute(now) + M - 100; w.receivedAt = w.now + 400; w.ticker = ticker(11, base, w.now); }, {verbatim: true})},
+    ...[999, 1000].map(ms => ({name: `read-${ms}-ms-after-a-minute-ended`, ...world(w => { w.now = floorMinute(now) + ms; w.ticker = ticker(11, base, w.now); })})),
     {name: 'stale-minute-history', now, horizonMs: 420000, ...(() => { const old = series(14, now - 200 * M, now - 8 * M); return {series: old, ticker: ticker(15, old, now)}; })()},
     {name: 'too-few-candles', ...world(w => { w.series.LINK = w.series.LINK.slice(0, 7); })},
+    {name: 'no-candles', ...world(w => { w.series.LINK = []; })},
     {name: 'candle-with-invalid-price', ...world(w => { w.series.BTC[10][1] = -3; })},
     {name: 'candle-ohlc-bounds-violated', ...world(w => { w.series.LINK[12][2] = 0.5; })},
     {name: 'conflicting-duplicate-minute', ...world(w => { const dup = [...w.series.BTC[8]]; dup[4] = dup[4] + 1; dup[2] = dup[2] + 1; w.series.BTC.push(dup); })},
-    {name: 'candle-row-wrong-length', ...world(w => { w.series.BTC[3] = [1, 2, 3]; })},
-    {name: 'candle-bucket-not-on-a-minute', ...world(w => { w.series.LINK[4][0] += 7; })},
+    {name: 'candle-row-wrong-length', ...world(w => { w.series.BTC[3] = [1, 2, 3]; }, {verbatim: true})},
+    {name: 'candle-bucket-not-on-a-minute', ...world(w => { w.series.LINK[4][0] += 7; }, {verbatim: true})},
     {name: 'candle-response-is-not-an-array', ...world(w => { w.routes = {[path('BTC', 'candles')]: {status: 200, json: {message: 'rate limited'}}}; })},
     {name: 'http-500-on-candles', ...world(w => { w.routes = {[path('LINK', 'candles')]: {status: 500, json: {message: 'boom'}}}; })},
     {name: 'http-404-on-ticker', ...world(w => { w.routes = {[path('BTC', 'ticker')]: {status: 404, json: {message: 'NotFound'}}}; })},
@@ -73,15 +76,16 @@ function ticker(seed, rows, now, {ageMs = 800, halfBps = 2, decimals = 4} = {}) 
 // ---- 2. live sessions ------------------------------------------------------------------------------------------
 {
   const open = T0 + 25 * M + 1200, horizon = {horizonMs: 60000, lookbackIntervals: 3};
-  const build = (name, seed, config, plan, extra = {}) => {
+  const build = (name, seed, config, plan, {seriesEnd = Infinity, ...extra} = {}) => {
     const last = Math.max(open, ...plan.map(p => p.now)), rows = series(seed, open - 100 * M, last + 30000);
     const tk = (now, i, o = {}) => ticker(seed * 100 + i, rows, now, o);
-    return {name, settings: {config: {mode: 'live', ...horizon, ...config}}, series: rows, open: {now: open, ticker: tk(open, 0)},
+    const shown = Object.fromEntries(Object.entries(rows).map(([a, all]) => [a, all.filter(row => row[0] * 1000 <= seriesEnd)]));
+    return {name, settings: {config: {mode: 'live', ...horizon, ...config}}, series: shown, open: {now: open, ticker: tk(open, 0)},
       steps: plan.map((p, i) => { const {fail, tickerOpts, ...rest} = p; return {...rest, ticker: tk(p.now, i + 1, tickerOpts), ...(fail ? {routes: fail} : {})}; }), ...extra};
   };
   const t = (sec, extra = {}) => ({op: 'tick', now: open + sec * 1000, ...extra});
   const o = (sec, asset, side, dollars, extra = {}) => ({op: 'order', now: open + sec * 1000, asset, side, ...(dollars === undefined ? {} : {dollars}), ...extra});
-  const down = (asset, kind) => ({[`/products/${asset}-USD/${kind === 'candles' ? 'candles?granularity=60' : 'ticker'}`]: {status: 500, json: {message: 'unavailable'}}});
+  const down = (asset, kind) => ({[`/products/${asset}-USD/${kind}`]: {status: 500, json: {message: 'unavailable'}}});
 
   // Ticks at 20 s, a four-minute gap (a gap event: no fills invented), then to completion at the 15 minute duration.
   const gapPlan = [20, 40, 60, 80, 100, 120, 140, 360, 380, 400, 420, 460, 520, 580, 640, 700, 760, 820, 880, 899, 905, 960].map(s => t(s));
@@ -99,6 +103,15 @@ function ticker(seed, rows, now, {ageMs = 800, halfBps = 2, decimals = 4} = {}) 
       o(70, 'BTC', 'buy', 100), t(80), t(100, {fail: down('LINK', 'candles')}), t(120)]),
     build('same-price-model-five-minute-horizon', 44, {durationMs: 600000, model: 'same-price', horizonMs: 300000}, [
       t(60), t(150), t(240), t(330), o(340, 'LINK', 'buy', 50), t(420), t(500), t(590), t(601), t(700), o(710, 'LINK', 'sell')]),
+    build('default-seven-minute-horizon', 46, {durationMs: 1800000, horizonMs: 420000, lookbackIntervals: 7},
+      Array.from({length: 46}, (_, i) => t(20 * (i + 1)))),
+    // The candle history stops after the first minute while quotes go on: trend decisions are skipped, nothing else is.
+    build('history-stops-but-quotes-go-on', 47, {durationMs: 600000, stopLossBps: 6, feeBps: 15, slippageBps: 4}, [
+      t(20), t(60), t(120), t(240), o(250, 'BTC', 'buy', 120), o(260, 'LINK', 'buy', 60), t(330), t(390), t(450), t(540), t(600)], {seriesEnd: T0 + 25 * M, fullAccount: true}),
+    // No candles at all: the first manual buy is stopped out and ends trading through the drawdown limit, for both rules.
+    ...['trend', 'same-price'].map((model, i) => build(`no-candles-stop-limit-and-end-go-on-${model}`, 48 + 2 * i,
+      {durationMs: 300000, model, stopLossBps: 40, maxDrawdownBps: 10, feeBps: 25}, [
+        o(10, 'BTC', 'buy', 600), t(30), o(40, 'LINK', 'buy', 50), t(61), t(125), t(190), t(255), t(300)], {seriesEnd: 0, fullAccount: true})),
     {name: 'opening-fetch-fails-no-session', settings: {config: {mode: 'live', ...horizon}}, series: series(45, open - 100 * M, open + M),
       open: {now: open, ticker: ticker(4500, series(45, open - 100 * M, open + M), open), routes: down('LINK', 'ticker')}, steps: []},
   ]);

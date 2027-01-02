@@ -10,11 +10,13 @@ never touch the network. Validations and messages match market.js. Known differe
 * `Date.parse` is reimplemented for ISO-8601 timestamps (T or space separator, optional seconds/fraction, `Z` or an
   offset); a timestamp without an offset is read as UTC. Other legacy formats V8 accepts are rejected here.
 * A body that is not JSON reports `Invalid JSON response` instead of the V8 `SyntaxError` text.
+* A reply that is cut short or is not HTTP reports `Incomplete or invalid HTTP response` instead of the browser's text.
 * The four reads run concurrently like `Promise.all`; when several fail, the first in BTC, LINK order (candles
   before ticker) is reported.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -28,9 +30,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from .engine import ASSETS
+from .engine import ASSETS, iso
 
 MINUTE = 60000
+SETTLE_MS = 1000  # a minute counts as finished this long after it ended; see `candle_query`
 DEFAULT_BASE_URL = "https://api.exchange.coinbase.com"
 TIMEOUT_SECONDS = 15
 MAX_BODY_BYTES = 8_000_000
@@ -39,9 +42,10 @@ DOCUMENTATION = {
     "ticker": "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker",
     "candles": "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles"}
 ASSUMPTIONS = {
-    "warmup": "Up to300 completed one-minute observations for every horizon; missing minutes are not filled.",
-    "trend": "The core uses seven prior observations and actual elapsed time. Scaling a short recent trend to long "
-             "horizons is an assumption, not calibrated predictive evidence.",
+    "warmup": "Each frame stores the most recent completed one-minute observations per asset, up to lookback + 1; "
+              "missing minutes are not filled.",
+    "trend": "The core uses the configured number of earlier observations and actual elapsed time. Scaling a short "
+             "recent trend to long horizons is an assumption, not calibrated predictive evidence.",
     "timestamps": "observedAt is local HTTP receipt time. exchangeTime is last-trade event time, not a separately "
                   "timestamped order-book update.",
     "execution": "Public snapshots are not executable orders. Paper fills omit latency, market impact and queue position."}
@@ -164,16 +168,38 @@ def _read_json(url: str, transport: Transport, clock: Clock) -> dict[str, Any]:
             raise LiveMarketError("Invalid JSON response") from None
         return {"data": data, "receivedAt": clock(), "url": url}
     except LiveMarketError as error:
-        raise LiveMarketError(f"Market data unavailable ({url}): {error}") from None
+        raise LiveMarketError(f"Market data unavailable ({url.split('?')[0]}): {error}") from None
+    except http.client.HTTPException:  # a reply that was cut short or is not HTTP
+        raise LiveMarketError(f"Market data unavailable ({url.split('?')[0]}): Incomplete or invalid HTTP response") from None
     except (OSError, TimeoutError) as error:
-        raise LiveMarketError(f"Market data unavailable ({url}): {error}") from None
+        raise LiveMarketError(f"Market data unavailable ({url.split('?')[0]}): {error}") from None
 
 
 def _reject_constant(name: str) -> None:
     raise ValueError(name)
 
 
-def completed_history(rows: Any, received_at: float) -> list[dict[str, Any]]:
+def candle_query(now: float) -> tuple[int, str]:
+    """The 300 buckets that end with the last completed minute: that last bucket, and the query of the candle URL.
+
+    KEEP `client`. Coinbase's servers keep one answer per URL for up to five minutes and give it to everybody. Other
+    programs ask for this same granularity, start and end while the last minute is still running, so without the label we
+    get their old copy, with that minute missing or its price unfinished (8 of 8 reads on the real API on 2027-01-01; with
+    it 0 of 8). The label makes the URL this app's own. It names the app only and says nothing about the user.
+
+    A minute counts as finished one second after it ended. An answer made in the first tenth of a second can still lack it
+    (2 of 23 such reads on that day), and the cache would repeat that answer to all users of this app for the rest of the
+    minute."""
+    end = math.floor((now - SETTLE_MS) / MINUTE) * MINUTE - MINUTE
+    return end, urllib.parse.urlencode({"granularity": "60", "start": iso(end - 299 * MINUTE), "end": iso(end),
+                                        "client": "paper-trail"})
+
+
+def completed_history(rows: Any, received_at: float, end: float) -> list[dict[str, Any]]:
+    """Completed closes, oldest first. `end` is the last bucket asked for. A later one is never used: it was still open
+    when the request was made, so the answer may hold an unfinished price even if that minute has ended by the time it
+    arrives. Short or old history is returned as it is. The engine skips a trend forecast it cannot make from it and
+    records that, while settlement, stops, limits and the session end go on with the fresh quote."""
     if not isinstance(rows, list):
         raise LiveMarketError("Invalid Coinbase candle response")
     cutoff = math.floor(received_at / MINUTE) * MINUTE
@@ -185,7 +211,7 @@ def completed_history(rows: Any, received_at: float) -> list[dict[str, Any]]:
         if not math.isfinite(bucket) or bucket != math.floor(bucket) or abs(bucket) > 2 ** 53 - 1 or bucket % MINUTE:
             raise LiveMarketError("Invalid minute bucket")
         close_time = int(bucket) + MINUTE
-        if close_time > cutoff:
+        if close_time > cutoff or bucket > end:
             continue
         low, high, opened, close = price(row[1]), price(row[2]), price(row[3]), price(row[4])
         if low > min(opened, close) or high < max(opened, close):
@@ -193,15 +219,10 @@ def completed_history(rows: Any, received_at: float) -> list[dict[str, Any]]:
         if close_time in seen and seen[close_time] != close:
             raise LiveMarketError("Conflicting duplicate minute")
         seen[close_time] = close
-    history = [{"time": t, "price": p} for t, p in sorted(seen.items())[-300:]]
-    if len(history) < 7:
-        raise LiveMarketError("Fewer than seven completed candle observations")
-    if received_at - history[-1]["time"] > 5 * MINUTE:
-        raise LiveMarketError("Minute history is stale")
-    return history
+    return [{"time": t, "price": p} for t, p in sorted(seen.items())[-300:]]
 
 
-def _asset_read(asset: str, candles: dict, ticker: dict) -> dict[str, Any]:
+def _asset_read(asset: str, candles: dict, ticker: dict, end: float) -> dict[str, Any]:
     data = ticker["data"]
     if not isinstance(data, dict):
         raise LiveMarketError(f"{asset}: invalid ticker response")
@@ -209,12 +230,16 @@ def _asset_read(asset: str, candles: dict, ticker: dict) -> dict[str, Any]:
     if not math.isfinite(exchange_time):
         raise LiveMarketError(f"{asset}: invalid exchange timestamp")
     age = ticker["receivedAt"] - exchange_time
-    if age < -5000 or age > 120_000:
-        raise LiveMarketError(f"{asset}: stale or future exchange trade timestamp")
+    seconds = math.floor(abs(age) / 1000 + 0.5)
+    if age < -5000:
+        raise LiveMarketError(f"{asset}: last trade is {seconds} s in the future; this computer's clock is probably slow")
+    if age > 120_000:
+        raise LiveMarketError(f"{asset}: last trade is {seconds} s old; the market may be quiet or this computer's "
+                              "clock may be fast")
     bid, ask = price(data.get("bid")), price(data.get("ask"))
     if bid > ask:
         raise LiveMarketError(f"{asset}: crossed bid/ask quote")
-    history = completed_history(candles["data"], candles["receivedAt"])
+    history = completed_history(candles["data"], candles["receivedAt"], end)
     return {"asset": asset, "history": history,
             "quote": {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "observedAt": ticker["receivedAt"],
                       "receivedAt": ticker["receivedAt"], "exchangeTime": exchange_time,
@@ -234,7 +259,8 @@ def fetch_live_market(horizon_ms: Any, transport: Transport | None = None, clock
     transport = transport or default_transport  # looked up per call so tests can substitute it
     clock = clock or default_clock
     root = (base or base_url()).rstrip("/")
-    urls = [(f"{root}/products/{a}-USD/candles?granularity=60", f"{root}/products/{a}-USD/ticker") for a in ASSETS]
+    end, query = candle_query(clock())
+    urls = [(f"{root}/products/{a}-USD/candles?{query}", f"{root}/products/{a}-USD/ticker") for a in ASSETS]
     try:
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [(pool.submit(_read_json, c, transport, clock), pool.submit(_read_json, t, transport, clock))
@@ -245,7 +271,7 @@ def fetch_live_market(horizon_ms: Any, transport: Transport | None = None, clock
     reads_by_asset = []
     for asset, (candles, ticker) in zip(ASSETS, reads):
         try:
-            reads_by_asset.append(_asset_read(asset, candles, ticker))
+            reads_by_asset.append(_asset_read(asset, candles, ticker, end))
         except (KeyError, TypeError, AttributeError):
             raise LiveMarketError(f"{asset}: invalid market response") from None
     now = clock()

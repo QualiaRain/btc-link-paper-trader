@@ -19,7 +19,7 @@ validate millisecond predictions, and a profitable replay does not establish a r
 | Stepwise sessions (advance by frames / next decision / finish), manual paper orders, stale-action and run-ownership protection | Done, JS-parity + real API/browser tests |
 | Server-side candle retrieval (retries, receipts, cancellation, progress) and candle jobs | Done, tested against the existing JS and a loopback server |
 | Browser-format run evidence (packed history catalog, last observed frame, matching `marketSha256`) | Done for sample and fetched runs; verified with the real `history.js` |
-| Live paper sessions (server-side public quotes, ticks, live orders) | Done, 25 fetch + 6 session parity scenarios against the existing JS |
+| Live paper sessions (server-side public quotes, ticks, live orders) | Done, 29 fetch + 10 session parity scenarios against the existing JS |
 | Frontend: config/run/history views, chart, forecasts and positions, ledger, read-only snapshots, exports, reattach, range source, live sessions | Done, real-Chromium tests |
 | CI (`.github/workflows/ci.yml` runs `scripts/verify.sh`, read-only token, no deploy) | Done |
 | Switching the root app to the TypeScript build and retiring the JS engine | Not done (see below) |
@@ -100,7 +100,14 @@ Regenerate after changing the API: `python -m paper_trail.contract` (in `backend
   that produces no trade is rejected.
 * **Live sessions** (`mode: "live"`) take no candles; `advance` is `409 wrong_session_kind` and ticks drive them. The client
   owns cadence (the UI ticks every 10 s only while the page is visible). Failed fetches are `502 live_unavailable`.
-  Sessions live in memory only: reattach works while the server runs; saved snapshots persist.
+  Candles are asked for with `start` and `end`, the last 300 finished minutes, and `client=paper-trail`. Keep that label:
+  the exchange's cache repeats one answer per URL to everybody for up to five minutes, and other programs ask for the same
+  `start` and `end` while the last minute is still running. On 2027-01-01 the URL without the label gave a missing or
+  unfinished newest minute in 8 of 8 reads, and with it in none of 8. A minute counts as finished one second after it ends:
+  an answer made in the first tenth of a second can lack it, and the cache would then repeat that answer to everybody. Old, short or empty minute history is not a failed
+  fetch: the engine skips the trend decision, records why, and settlement, stops, limits and the session end go on.
+  Sessions live in memory only: reattach works while the server runs; saved snapshots persist. The page saves a live
+  session once when it completes.
 
 ## How parity with the JavaScript is established
 
@@ -109,7 +116,7 @@ Seeded, clock-free inputs are run through the **existing** JS modules to produce
 Areas: base accounting and settings (chronology, missing/stale/crossed quotes, outcome expiry, warmup, fees/slippage,
 positions, stop loss, risk limits, cash yield, report card counts, settlement with stale quotes, canonical hashing, sample and
 range replays), `sessions/` (13 scenarios), `candles/` (retrieval with
-stubbed `fetch`: retries, errors, gaps, boundaries), `evidence/` (packing and hashes), `live/` (25 fetch + 6 session
+stubbed `fetch`: retries, errors, gaps, boundaries), `evidence/` (packing and hashes), `live/` (29 fetch + 10 session
 scenarios with stubbed `fetch` and `Date.now`). A JS freshness test per area fails if a golden stops matching the JS, and
 exact-boundary cases make off-by-one regressions fail. Frontend tests compare the UI and API with an independent oracle
 that replays the same actions through the root `engine.js`/`replay.js`.
@@ -198,7 +205,7 @@ hashes): someone who edits the account and recomputes the summary passes (a test
 
 * A rejected live order discards the fresh frame it fetched (the browser would keep it ingested), so rejections never change state.
 * Partial session snapshots omit later frames and raw candle rows (causality); the browser keeps them.
-* `live.py` reimplements `Date.parse` for ISO timestamps only, and reports invalid JSON as "Invalid JSON response" rather than V8's text.
+* `live.py` reimplements `Date.parse` for ISO timestamps only, and reports invalid JSON as "Invalid JSON response" rather than V8's text. A reply that is cut short or is not HTTP is "Incomplete or invalid HTTP response".
 * Coverage `missingTimes` in candle jobs is capped at 500 per asset (`missingTimesTruncated` marks it).
 * Layout and wording of the new UI are not pixel-matched to the original (the report card uses the app's wording).
 * The report card shows "Not graded" for a saved summary without direction counts; the browser app recomputes summaries, so it never meets one.
