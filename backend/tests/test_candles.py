@@ -156,6 +156,27 @@ def test_future_end_uses_the_injected_clock():
         fetcher(clock=lambda: END - 1).fetch_range(START, END, **FETCH)
 
 
+def test_recent_batches_are_labelled_and_never_ask_for_an_unfinished_minute():
+    # The same cases as replay-recent.test.js: 602 minutes are three batches, and only the last ones are recent.
+    for late, labelled in ((5_000, [False, False, True]), (9 * MINUTE + 59_999, [False, False, True]), (10 * MINUTE + 60_000, [False] * 3)):
+        calls: list[str] = []
+        end = START + 600 * MINUTE
+        now = end + late
+        fetcher(transport=candle_transport(calls), clock=lambda: now).fetch_range(START, end, **FETCH)
+        for url, label in zip(calls, labelled * 2, strict=True):
+            query = parse_qs(urlsplit(url).query)
+            assert query.get("client") == (["paper-trail"] if label else None)
+            assert not label or parse_iso(query["end"][0]) + MINUTE <= end
+        assert parse_iso(parse_qs(urlsplit(calls[2]).query)["end"][0]) == (end - MINUTE if labelled[2] else end)
+
+
+def test_an_end_that_is_just_over_waits_until_the_minute_is_settled():
+    for late, waits in ((0, [1.0]), (400, [0.6]), (1000, [])):
+        slept: list[float] = []
+        CandleFetcher(transport=candle_transport(), sleep=slept.append, clock=lambda: END + late).fetch_range(START, END, **FETCH)
+        assert slept == [*waits, 0.35]
+
+
 def test_frames_and_checks_match_replay_range_dataset():
     lookback = 7
     kwargs = dict(half_spread_bps=3.5, warmup_minutes=max(60, 2 * lookback + 10), history_limit=lookback + 1,

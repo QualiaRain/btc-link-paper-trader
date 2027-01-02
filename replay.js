@@ -39,6 +39,16 @@ async function request(url,signal){
   }
 }
 
+// Coinbase's servers repeat one answer per URL to everybody for up to five minutes. A batch that ends in the last ten minutes
+// can therefore be an old copy, made while its last minutes were still running: 6 of 8 replays that ended at the newest
+// minute failed or used a wrong price on the real API on 2027-01-02. Such a batch gets this app's own label (see market.js)
+// and stops at the last finished minute, so no copy of it can hold an unfinished one. Older batches keep the plain URL.
+const RECENT=10*MINUTE,SETTLE_MS=1000;
+function candleQuery(startTime,endTime,e,now){
+  if(endTime+MINUTE+RECENT<=now)return new URLSearchParams({granularity:'60',start:iso(startTime),end:iso(endTime)});
+  return new URLSearchParams({granularity:'60',start:iso(startTime),end:iso(Math.min(endTime,e-MINUTE)),client:'paper-trail'});
+}
+
 export async function fetchHistoricalRange({start,end,halfSpreadBps=2,warmupMinutes=60,historyLimit=8,requiredHistory=0,signal,onProgress=()=>{}}={}){
   const s=stamp(start),e=stamp(end),now=Date.now();
   if(e<=s||e-s>MAX_DAYS*86400000)throw new Error('Choose a positive range of at most 31 days');
@@ -49,6 +59,7 @@ export async function fetchHistoricalRange({start,end,halfSpreadBps=2,warmupMinu
   if(warmupMinutes<historyLimit-1)throw new Error('Warmup must span at least historyLimit minus one minutes');
   if(typeof halfSpreadBps!=='number'||!Number.isFinite(halfSpreadBps)||halfSpreadBps<0||halfSpreadBps>1000)throw new Error('Invalid assumed half-spread');
   cancelled(signal);
+  if(e+SETTLE_MS>now)await wait(e+SETTLE_MS-now,signal); // the exchange can take a moment to list a minute that just ended
   const began=Date.now(),first=s-warmupMinutes*MINUTE;
   const chunks=[];for(let t=first-MINUTE;t<e;t+=299*MINUTE)chunks.push([t,Math.min(t+299*MINUTE,e)]);
   const total=chunks.length*2,series={},coverage={},provenance=[],rawReceipts=[];
@@ -58,7 +69,7 @@ export async function fetchHistoricalRange({start,end,halfSpreadBps=2,warmupMinu
     const seen=new Map();let duplicates=0;
     for(const [startTime,endTime]of chunks){
       if(completed)await wait(350,signal);
-      const url=`https://api.exchange.coinbase.com/products/${asset}-USD/candles?`+new URLSearchParams({granularity:'60',start:iso(startTime),end:iso(endTime)});
+      const url=`https://api.exchange.coinbase.com/products/${asset}-USD/candles?`+candleQuery(startTime,endTime,e,now);
       const {rows,receipt}=await request(url,signal);cancelled(signal);
       if(!Array.isArray(rows))throw new Error(`${asset}: invalid candle response`);
       for(const row of rows){

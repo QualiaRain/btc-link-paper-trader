@@ -46,6 +46,8 @@ from .engine import ASSETS, iso
 MINUTE = 60000
 MAX_DAYS = 31
 CHUNK_MINUTES = 299
+RECENT = 10 * MINUTE  # a batch ending later than this gets our own label; the exchange's cache lasts five minutes
+SETTLE_MS = 1000  # a minute is fetched no earlier than this after it ended
 DEFAULT_BASE_URL = "https://api.exchange.coinbase.com"
 BASE_URL_ENV = "PAPER_TRAIL_CANDLE_BASE_URL"
 DOC = "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles"
@@ -418,8 +420,9 @@ class CandleFetcher:
             return self._transport(url, self.timeout, cancel=cancel)
         return self._transport(url, self.timeout)
 
-    def url_for(self, asset: str, start: int, end: int) -> str:
-        query = urllib.parse.urlencode({"granularity": "60", "start": iso(start), "end": iso(end)})
+    def url_for(self, asset: str, start: int, end: int, labelled: bool = False) -> str:
+        query = urllib.parse.urlencode({"granularity": "60", "start": iso(start), "end": iso(end),
+                                        **({"client": "paper-trail"} if labelled else {})})
         return f"{self.base_url}/products/{asset}-USD/candles?{query}"
 
     def _request(self, url: str, cancel: threading.Event | None) -> tuple[Any, dict[str, Any]]:
@@ -477,6 +480,8 @@ class CandleFetcher:
                 or half_spread_bps < 0 or half_spread_bps > 1000:
             raise CandleError("Invalid assumed half-spread")
         self._check(cancel)
+        if e + SETTLE_MS > now:  # the exchange can take a moment to list a minute that just ended
+            self._wait((e + SETTLE_MS - now) / 1000, cancel)
         began = self._clock()
         first = s - warmup_minutes * MINUTE
         chunks = []
@@ -497,7 +502,10 @@ class CandleFetcher:
             for chunk_start, chunk_end in chunks:
                 if completed:
                     self._wait(self.min_interval, cancel)
-                rows, receipt = self._request(self.url_for(asset, chunk_start, chunk_end), cancel)
+                # A batch that ends in the last ten minutes: our own label, and no unfinished minute. See replay.js.
+                recent = chunk_end + MINUTE + RECENT > now
+                url = self.url_for(asset, chunk_start, min(chunk_end, e - MINUTE) if recent else chunk_end, recent)
+                rows, receipt = self._request(url, cancel)
                 self._check(cancel)
                 if not isinstance(rows, list):
                     raise CandleError(f"{asset}: invalid candle response")
